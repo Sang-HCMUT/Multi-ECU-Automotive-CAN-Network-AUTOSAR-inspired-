@@ -1,48 +1,157 @@
-# Automotive Multi-ECU STM32 (Lightweight AUTOSAR over CAN Bus)
+# STM32 Multi-ECU CAN Network (Lightweight AUTOSAR)
 
-Repo này chứa mã nguồn firmware C11 bare-metal cho **3 ECU trên mạng High-Speed CAN (500 kbps)** sử dụng vi điều khiển **STM32F103C8Tx**, xây dựng theo kiến trúc **Lightweight AUTOSAR** và đi kèm **Bootloader** (`0x08000000` → App `0x08004000`):
+Bare-metal C11 firmware for **3 STM32F103C8Tx ECUs** communicating over a **500 kbps High-Speed CAN Bus**, structured around a **Lightweight AUTOSAR** layered architecture with a **Custom Bootloader**.
 
-- **EPS** ([EPS/](file:///e:/DATN/ecu_stm32/EPS/Core/Src/App_Eps.c) — `NODE_ID = 1`): Đọc vô lăng & bàn đạp ga (ADC DMA) và phanh (DIO), điều khiển Servo trợ lực lái (EMA + Hysteresis + Slew Rate), chế độ Idle 3 giây, phát lệnh điều khiển `0x100` (50 ms active / 500 ms idle).
-- **ABS** ([ABS/](file:///e:/DATN/ecu_stm32/ABS/Core/Src/App_Abs.c) — `NODE_ID = 2`): Đo tốc độ 2 bánh xe (EXTI Encoder `PA4`/`PA5`), điều khiển 4 kênh PWM cầu H với Soft-start, chống bó cứng phanh (ABS stutter 50 Hz), bảo vệ CAN Timeout 300 ms & Motor Stall Fault, phát tốc độ `0x101` (500 ms).
-- **Airbag** ([Airbag/](file:///e:/DATN/ecu_stm32/Airbag/Core/Src/App_Airbag.c) — `NODE_ID = 3`): Đọc cảm biến gia tốc 3 trục MPU6050 qua I2C, phát hiện va chạm (`> 1.5g`), kích hoạt còi cảnh báo 5 giây và broadcast trạng thái `0x010` (500 ms safe / 100 ms crash).
+## Overview
 
-## Kiến trúc Phân lớp (Unidirectional Layered AUTOSAR)
+- **EPS (`EPS/`, `NODE_ID = 1`)**: Reads steering/throttle potentiometers (ADC DMA) and brake switch (DIO), drives a steering-assist servo (EMA filter + deadband + slew-rate limiter), enters idle mode after 3 s of inactivity, and transmits control commands (`0x100`).
+- **ABS (`ABS/`, `NODE_ID = 2`)**: Measures dual-wheel speed via EXTI encoders (`PA4`, `PA5`), drives a 4-channel H-bridge with soft-start ramping, runs 50 Hz ABS stutter braking (`brake > 30%`, speed `> 10 cm/s`), enforces 300 ms CAN timeout & motor stall protection, and publishes wheel speed/state (`0x101`).
+- **Airbag (`Airbag/`, `NODE_ID = 3`)**: Samples an MPU6050 3-axis accelerometer over I2C2, detects crashes (`|A| > 1.5g`), triggers a 5 s warning buzzer, and broadcasts emergency status (`0x010`).
+- **Bootloader (`common/bootloader/`)**: Resides at `0x08000000` (16 KB), validates `BootMetadata_t` at `0x0800F800`, and jumps to the application at `0x08004000` (46 KB).
 
-Luồng phụ thuộc 1 chiều từ trên xuống dưới:
+---
 
-```text
-Application (App_Eps.c / App_Abs.c / App_Airbag.c)
-   │
-   ▼
-Node-Specific RTE (EPS|ABS|Airbag/Core/Src/Rte_*.c) + Com_Cfg_*.c
-   │  (Signal APIs; đăng ký callback RX/Timeout xuống Com)
-   ▼
-BSW ECU-Agnostic (common/bsw/: EcuM, Com, CanIf, Diagnostic) + Services (SchM, Det)
-   │  (SPSC Ring Buffer, PDU Seq Counter, Timeout, CAN_ESR Diag, SchM Scheduler)
-   ▼
-MCAL (common/mcal/: Can_Drv, Gpt, Pwm, Adc, Dio, I2c, Mpu6050)
-   │
-   ▼
-STM32F1xx HAL (CubeMX) & Hardware
+## System Architecture
+
+```mermaid
+graph LR
+    subgraph EPS_Node ["EPS ECU (Node 1)"]
+        SteerPot["Steering Pot (ADC Ch2)"] --> EPS_App["App_Eps"]
+        GasPot["Throttle Pot (ADC Ch0)"] --> EPS_App
+        BrakeBtn["Brake Switch (DIO PA4)"] --> EPS_App
+        EPS_App --> Servo["Steering Servo (TIM3_CH1)"]
+    end
+
+    subgraph ABS_Node ["ABS ECU (Node 2)"]
+        Enc["Wheel Encoders (EXTI PA4/PA5)"] --> ABS_App["App_Abs"]
+        ABS_App --> Motor["H-Bridge 4x PWM (TIM3_CH1..4)"]
+    end
+
+    subgraph Airbag_Node ["Airbag ECU (Node 3)"]
+        MPU["MPU6050 (I2C2)"] --> Air_App["App_Airbag"]
+        Air_App --> Buzzer["Warning Buzzer (TIM2_CH1)"]
+    end
+
+    CAN_BUS(("High-Speed CAN Bus<br/>500 kbps"))
+
+    EPS_Node <==>|"TX: 0x100, 0x211<br/>RX: 0x010"| CAN_BUS
+    ABS_Node <==>|"TX: 0x101, 0x212<br/>RX: 0x100, 0x010"| CAN_BUS
+    Airbag_Node <==>|"TX: 0x010, 0x213"| CAN_BUS
 ```
 
-- **`common/`**: Hoàn toàn độc lập với từng ECU cụ thể.
-- **Lập lịch tập trung (`SchM`)**: `main.c` của cả 3 ECU chỉ gọi `SchM_MainFunction()` để điều phối `CanIf_MainFunction` (mỗi vòng), `Com_MainFunction` (10 ms), `App_*_MainFunction` (10 ms EPS/ABS, 15 ms Airbag) và `Diagnostic_MainFunction` (100 ms).
-- **Bootloader & Flash Layout**:
-  - Bootloader tại [common/bootloader/](file:///e:/DATN/ecu_stm32/common/bootloader/Core/Src/main.c) (`0x08000000`, 16 KB) kiểm tra `BootMetadata_t` (`0x0800F800`, 2 KB) rồi nhảy sang Application tại `0x08004000` (46 KB).
-  - Nạp firmware trực tiếp qua ST-Link SWD hoặc UART bằng script [flash_node.ps1](file:///e:/DATN/ecu_stm32/flash_node.ps1).
+---
 
-## Ma trận CAN Bus (500 kbps, Standard ID)
+## Layered Software Architecture (Lightweight AUTOSAR)
 
-| CAN ID | Node phát → Node nhận | DLC | Chu kỳ | Nội dung |
+Dependencies flow strictly downward from Application to Hardware:
+
+```mermaid
+flowchart TB
+    APP["<b>Application Layer</b><br/>App_Eps.c / App_Abs.c / App_Airbag.c"]
+    RTE["<b>Node-Specific RTE & Config</b><br/>Rte_Eps.c / Rte_Abs.c / Rte_Airbag.c + Com_Cfg_*.c"]
+    BSW["<b>BSW & System Services (common/)</b><br/>EcuM, Com, CanIf, Diagnostic + SchM, Det"]
+    MCAL["<b>MCAL (common/mcal/)</b><br/>Can_Drv, Gpt, Pwm, Adc, Dio, I2c, Mpu6050"]
+    HAL["<b>STM32F1xx HAL (CubeMX) & Hardware</b><br/>bxCAN, TIM, ADC+DMA, I2C, GPIO"]
+
+    APP --> RTE --> BSW --> MCAL --> HAL
+```
+
+### Runtime & Fail-Safe Sequence
+
+```mermaid
+sequenceDiagram
+    participant Boot as Bootloader (0x08000000)
+    participant SchM as SchM Scheduler
+    participant EPS as EPS (Node 1)
+    participant ABS as ABS (Node 2)
+    participant Air as Airbag (Node 3)
+
+    Boot->>EPS: JumpToApplication (0x08004000)
+    Boot->>ABS: JumpToApplication (0x08004000)
+    Boot->>Air: JumpToApplication (0x08004000)
+
+    loop Cooperative Super-Loop (SchM_MainFunction)
+        Note over SchM: CanIf (0 ms), Com (10 ms), App (10-15 ms), Diag (100 ms)
+        EPS->>ABS: 0x100 [throttle_adc, brake%, dir, seq] (50 ms / 500 ms)
+        ABS-->>EPS: 0x101 [wheel1_cmps, wheel2_cmps, state, seq] (500 ms)
+        Air-->>EPS: 0x010 [deploy=0, seq] (500 ms heartbeat)
+    end
+
+    Note over Air: Impact detected (|A| > 1.5g)
+    Air->>EPS: 0x010 [deploy=1, seq] (every 100 ms)
+    Air->>ABS: 0x010 [deploy=1, seq] (every 100 ms)
+    EPS->>EPS: Stop Servo PWM + Force Throttle=0, Brake=100%
+    ABS->>ABS: Motor_Stop() + Enter BRAKE state
+```
+
+---
+
+## CAN Bus Matrix (500 kbps, Standard ID)
+
+| CAN ID | Producer → Consumer | DLC | Period | Payload |
 | :--- | :--- | :---: | :--- | :--- |
-| `0x010` | Airbag → EPS, ABS | 2 | 500 ms / 100 ms | `deploy` (`0`=Safe, `1`=Crash) + `Seq` |
-| `0x100` | EPS → ABS | 5 | 50 ms / 500 ms | `throttle_adc` (12-bit), `brake_percent`, `dir` + `Seq` |
-| `0x101` | ABS → Bus | 4 | 500 ms | `wheel1_cmps`, `wheel2_cmps`, `motor_state` + `Seq` |
-| `0x211` / `0x212` / `0x213` | EPS / ABS / Airbag → Bus | 8 | 100 ms | Diagnostic (`LEC`, `TEC`, `REC`, `EWGF`, `EPVF`, `BOFF`) |
+| `0x010` | Airbag → EPS, ABS | 2 | 500 ms (safe) / 100 ms (crash) | `deploy` (`0`=Safe, `1`=Crash), `Seq` |
+| `0x100` | EPS → ABS | 5 | 50 ms (active) / 500 ms (idle) | `throttle_adc` (12-bit), `brake_percent`, `dir`, `Seq` |
+| `0x101` | ABS → Bus | 4 | 500 ms | `wheel1_cmps`, `wheel2_cmps`, `motor_state`, `Seq` |
+| `0x211` / `0x212` / `0x213` | EPS / ABS / Airbag → Bus | 8 | 100 ms | `CAN_ESR` Diag: `LEC`, `TEC`, `REC`, `EWGF`, `EPVF`, `BOFF` |
 
-## Tài liệu chi tiết
-- [Kiến trúc & Luồng hoạt động 3 ECU](file:///e:/DATN/ecu_stm32/docs/ecu_architecture_flows.md)
-- [Kiến trúc STM32 Lightweight AUTOSAR](file:///e:/DATN/ecu_stm32/docs/STM32_Lightweight_AUTOSAR.md)
-- [Danh sách Vật tư (BOM)](file:///e:/DATN/ecu_stm32/docs/BOM_Hardware_List.md)
-- [Sơ đồ Bố trí Sa bàn](file:///e:/DATN/ecu_stm32/docs/diorama_physical_layout.md)
+## Flash Memory Map
+
+| Address Range | Size | Region |
+| :--- | :--- | :--- |
+| `0x08000000` – `0x08003FFF` | 16 KB | Custom Bootloader (`common/bootloader/`) |
+| `0x08004000` – `0x0800F7FF` | 46 KB | ECU Application (`EPS`, `ABS`, or `Airbag`) |
+| `0x0800F800` – `0x0800FFFF` | 2 KB | `BootMetadata_t` (`AppValidFlag`, `CRC32`, `Size`, `NodeId`) |
+
+---
+
+## Build & Flash Tutorial
+
+### Prerequisites
+- **CMake** (>= 3.22) & **Ninja**
+- **GNU Arm Embedded Toolchain** (`arm-none-eabi-gcc`, `arm-none-eabi-objcopy`)
+- **STM32CubeProgrammer** (`STM32_Programmer_CLI.exe`, required for `flash_node.ps1`)
+
+> On Windows, installing **STM32CubeCLT** provides CMake, Ninja, `arm-none-eabi-gcc`, and `STM32_Programmer_CLI` in one bundle.
+
+### 1. Build Firmware
+
+Each target (`common/bootloader`, `EPS`, `ABS`, `Airbag`) has its own `CMakePresets.json` with `Debug` and `Release` presets.
+
+**Build Bootloader:**
+```powershell
+cd common/bootloader
+cmake --preset Debug
+cmake --build --preset Debug
+```
+
+**Build an ECU Node (`EPS`, `ABS`, or `Airbag`):**
+```powershell
+cd EPS   # or ABS / Airbag
+cmake --preset Debug
+cmake --build --preset Debug
+```
+
+The build outputs `.elf` (and `.bin` when converted) under `<Node>/build/Debug/`.
+
+### 2. Flash to STM32F103C8Tx
+
+Use [flash_node.ps1](flash_node.ps1) from the repository root. It automatically converts `.elf` to `.bin` if needed, flashes the Bootloader at `0x08000000` and the Application at `0x08004000`, and tries **ST-Link (SWD)** first before falling back to **UART COM ports** (`BOOT0 = 1`).
+
+```powershell
+# Flash Bootloader + EPS application
+.\flash_node.ps1 -Node EPS
+
+# Flash Bootloader + ABS application
+.\flash_node.ps1 -Node ABS
+
+# Flash Bootloader + Airbag application
+.\flash_node.ps1 -Node Airbag
+
+# Flash Bootloader only
+.\flash_node.ps1 -Node Bootloader
+```
+
+### 3. Hardware Wiring Notes
+- Connect `CAN_H` and `CAN_L` across all 3 transceivers (SN65HVD230 / TJA1050) using twisted-pair wire with **120 Ω** termination resistors at both ends of the bus.
+- Ensure a common `GND` reference between all 3 STM32 boards and the motor/servo power supply.
