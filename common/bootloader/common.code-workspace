@@ -1,0 +1,23 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		},
+		{
+			"path": "../../ABS"
+		},
+		{
+			"path": "../../Airbag"
+		},
+		{
+			"path": "../../EPS"
+		},
+		{
+			"path": "../../docs"
+		},
+		{
+			"path": "../../../bonbon_tracker_phase3"
+		}
+	],
+	"settings": {}
+}

@@ -1,0 +1,17 @@
+{
+	"folders": [
+		{
+			"path": "dashboard"
+		},
+		{
+			"path": "EPS"
+		},
+		{
+			"path": "ABS"
+		},
+		{
+			"path": "ADAS"
+		}
+	],
+	"settings": {}
+}
