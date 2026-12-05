@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <assert.h>
+#include "stm32f1xx_hal.h"
 #include "mock_hal_mcal.h"
 #include "EcuM.h"
 #include "Rte.h"
