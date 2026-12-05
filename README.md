@@ -155,3 +155,22 @@ Use [flash_node.ps1](flash_node.ps1) from the repository root. It automatically 
 ### 3. Hardware Wiring Notes
 - Connect `CAN_H` and `CAN_L` across all 3 transceivers (SN65HVD230 / TJA1050) using twisted-pair wire with **120 Ω** termination resistors at both ends of the bus.
 - Ensure a common `GND` reference between all 3 STM32 boards and the motor/servo power supply.
+
+---
+
+## Verification & Host Testing
+
+Host-based C unit and fail-safe tests live under `tests/` (with HAL/MCAL mocks in `tests/mocks/`) and run automatically via GitHub Actions (`.github/workflows/ci.yml`).
+
+| Test Suite | Target Modules | Verified Scenarios |
+| :--- | :--- | :--- |
+| [test_bsw_crc.c](tests/test_bsw_crc.c) | `Com.c`, `CanIf.c`, `crc32.c` | TX Sequence Counter increment, 300 ms RX timeout callback, `CanIf` SPSC ring buffer overflow (`16th` frame), Bootloader IEEE 802.3 CRC32 & 1-bit corruption check |
+| [test_abs_failsafe.c](tests/test_abs_failsafe.c) | `App_Abs.c`, `Rte_Abs.c`, `Com_Cfg_Abs.c` | 300 ms CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x010[1]` crash forces `Motor_Stop()`, 50 Hz ABS stutter braking (`brake > 30%`, speed `> 10 cm/s`) |
+| [test_eps_failsafe.c](tests/test_eps_failsafe.c) | `App_Eps.c`, `Rte_Eps.c`, `Com_Cfg_Eps.c` | Normal `0x100` TX encoding, Airbag `0x010[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%` |
+| [test_airbag_failsafe.c](tests/test_airbag_failsafe.c) | `App_Airbag.c`, `Rte_Airbag.c`, `Com_Cfg_Airbag.c` | Normal `1.0g` safe `0x010[0]` heartbeat, `> 1.5g` impact activates buzzer (`5000 ms`) and broadcasts `0x010[1]` every `100 ms` |
+
+Run locally on Linux / WSL / MSYS2 with `gcc`:
+```bash
+bash tests/run_tests.sh
+```
+

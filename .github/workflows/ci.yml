@@ -1,0 +1,15 @@
+name: Host Unit Tests & STM32 Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run host-based C unit & fail-safe tests
+        run: bash tests/run_tests.sh
