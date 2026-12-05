@@ -35,6 +35,11 @@ static void Rte_OnComTimeout(uint16_t pdu_id)
 
 void Rte_Init(void)
 {
+    rte_abs_adc = 0U;
+    rte_abs_brake = 0U;
+    rte_abs_dir = 0U;
+    rte_abs_rx_tick = 0U;
+    rte_airbag_deploy = 0U;
     Com_RegisterRxCallback(Rte_OnComRx, Rte_OnComTimeout);
 }
 

@@ -42,6 +42,11 @@ void App_Abs_Init(void)
     Pwm_Init(PWM_CH_ABS_L1A);
     Pwm_Init(PWM_CH_ABS_L1B);
 
+    motor_state = 0;
+    motor_no_response_cnt = 0;
+    soft_start_duty = 0;
+    last_log_tick = Gpt_GetTimeElapsed();
+    motor_monitor_last_tick = Gpt_GetTimeElapsed();
     last_tick = Gpt_GetTimeElapsed();
 }
 

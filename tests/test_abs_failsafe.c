@@ -97,8 +97,12 @@ static void test_abs_stutter_braking(void)
     App_Abs_MainFunction();
     assert(mock_pwm_duty[PWM_CH_ABS_L1A] == 0U);
 
-    /* At now % 100 >= 50 (t=170): brake PWM applied (30%) */
+    /* At now % 100 >= 50 (t=170): keep speed > 10 cm/s -> brake PWM applied (30%) */
     mock_tick_ms = 170U;
+    for (int p = 0; p < 100; p++) {
+        HAL_GPIO_EXTI_Callback(GPIO_PIN_4);
+        HAL_GPIO_EXTI_Callback(GPIO_PIN_5);
+    }
     send_eps_ctrl(0U, 80U, 0U, 2U);
     App_Abs_MainFunction();
     assert(mock_pwm_duty[PWM_CH_ABS_L1A] == (30U * 65535U) / 100U);
