@@ -1,6 +1,8 @@
-# STM32 Multi-ECU CAN Network (Lightweight AUTOSAR)
+# Multi-ECU Automotive CAN Network (AUTOSAR-inspired)
 
-Bare-metal C11 firmware for **3 STM32F103C8Tx ECUs** communicating over a **500 kbps High-Speed CAN Bus**, structured around a **Lightweight AUTOSAR** layered architecture with a **Custom Bootloader**.
+[![Host Unit Tests & STM32 Build](https://github.com/Sang-HCMUT/multi-ecu-can-autosar-inspired/actions/workflows/ci.yml/badge.svg)](https://github.com/Sang-HCMUT/multi-ecu-can-autosar-inspired/actions/workflows/ci.yml)
+
+Bare-metal C11 firmware for **3 STM32F103C8Tx ECUs** communicating over a **500 kbps High-Speed CAN Bus**, structured around an **AUTOSAR-inspired** layered architecture with a **Custom Bootloader**.
 
 ## Overview
 
@@ -41,7 +43,7 @@ graph LR
 
 ---
 
-## Layered Software Architecture (Lightweight AUTOSAR)
+## AUTOSAR-inspired Layered Software Architecture
 
 Dependencies flow strictly downward from Application to Hardware:
 
@@ -105,6 +107,22 @@ sequenceDiagram
 
 ---
 
+## Hardware Pinout & Wiring
+
+| ECU Node | Peripheral | STM32F103 Pins | Function |
+| :--- | :--- | :--- | :--- |
+| **All Nodes** | SN65HVD230 CAN Transceiver | `PB8` (RX), `PB9` (TX) | 500 kbps CAN bus (twisted pair + 120 Ω terminators) |
+| **EPS** | Steering & Throttle Pots / Brake | `PA2`, `PA0` (ADC), `PA4` (DIO) | Driver input acquisition |
+| **EPS** | SG90 Servo | `PA6` (`TIM3_CH1`) | Steering assist PWM |
+| **ABS** | H-Bridge Motor Driver | `PA0`, `PA1`, `PA6`, `PA7` (`TIM3`) | Dual DC motor PWM drive |
+| **ABS** | Optical Encoders | `PA4`, `PA5` (EXTI) | Left/right wheel speed sensing |
+| **Airbag** | MPU6050 IMU | `PB10` (SCL), `PB11` (SDA) | I2C2 3-axis acceleration |
+| **Airbag** | Buzzer | `PA0` (`TIM2_CH1`) | Active-low crash alert |
+
+> Ensure a common `GND` reference between all 3 STM32 boards and the motor/servo power supply.
+
+---
+
 ## Build & Flash Tutorial
 
 ### Prerequisites
@@ -112,65 +130,57 @@ sequenceDiagram
 - **GNU Arm Embedded Toolchain** (`arm-none-eabi-gcc`, `arm-none-eabi-objcopy`)
 - **STM32CubeProgrammer** (`STM32_Programmer_CLI.exe`, required for `flash_node.ps1`)
 
-> On Windows, installing **STM32CubeCLT** provides CMake, Ninja, `arm-none-eabi-gcc`, and `STM32_Programmer_CLI` in one bundle.
+> On Windows, **STM32CubeCLT** bundles CMake, Ninja, `arm-none-eabi-gcc`, and `STM32_Programmer_CLI`.
 
 ### 1. Build Firmware
 
-Each target (`common/bootloader`, `EPS`, `ABS`, `Airbag`) has its own `CMakePresets.json` with `Debug` and `Release` presets.
+Each target (`common/bootloader`, `EPS`, `ABS`, `Airbag`) includes `CMakePresets.json` with `Debug` and `Release` presets.
 
-**Build Bootloader:**
 ```powershell
+# Build Bootloader
 cd common/bootloader
 cmake --preset Debug
 cmake --build --preset Debug
-```
 
-**Build an ECU Node (`EPS`, `ABS`, or `Airbag`):**
-```powershell
-cd EPS   # or ABS / Airbag
+# Build an ECU Node (EPS, ABS, or Airbag)
+cd ../../EPS   # or ABS / Airbag
 cmake --preset Debug
 cmake --build --preset Debug
 ```
 
-The build outputs `.elf` (and `.bin` when converted) under `<Node>/build/Debug/`.
-
 ### 2. Flash to STM32F103C8Tx
 
-Use [flash_node.ps1](flash_node.ps1) from the repository root. It automatically converts `.elf` to `.bin` if needed, flashes the Bootloader at `0x08000000` and the Application at `0x08004000`, and tries **ST-Link (SWD)** first before falling back to **UART COM ports** (`BOOT0 = 1`).
+Run [flash_node.ps1](flash_node.ps1) from the repository root. It converts `.elf` to `.bin` if needed, flashes Bootloader (`0x08000000`) + Application (`0x08004000`), and tries **ST-Link (SWD)** first before falling back to **UART COM ports** (`BOOT0 = 1`).
 
 ```powershell
-# Flash Bootloader + EPS application
 .\flash_node.ps1 -Node EPS
-
-# Flash Bootloader + ABS application
 .\flash_node.ps1 -Node ABS
-
-# Flash Bootloader + Airbag application
 .\flash_node.ps1 -Node Airbag
-
-# Flash Bootloader only
 .\flash_node.ps1 -Node Bootloader
 ```
 
-### 3. Hardware Wiring Notes
-- Connect `CAN_H` and `CAN_L` across all 3 transceivers (SN65HVD230 / TJA1050) using twisted-pair wire with **120 Ω** termination resistors at both ends of the bus.
-- Ensure a common `GND` reference between all 3 STM32 boards and the motor/servo power supply.
-
 ---
 
-## Verification & Host Testing
+## Verification & Testing Process
 
-Host-based C unit and fail-safe tests live under `tests/` (with HAL/MCAL mocks in `tests/mocks/`) and run automatically via GitHub Actions (`.github/workflows/ci.yml`).
+### 1. Automated Host-Based Unit & Fail-Safe Tests (CI)
+Host tests reside in `tests/` (with HAL/MCAL mocks in `tests/mocks/`) and compile directly against the production C modules using `gcc -std=c11 -Wall -Wextra -Werror` on every push via GitHub Actions (`.github/workflows/ci.yml`, verified green on `ubuntu-latest` in run `47482241230` / commit `878bc1a`).
 
-| Test Suite | Target Modules | Verified Scenarios |
-| :--- | :--- | :--- |
-| [test_bsw_crc.c](tests/test_bsw_crc.c) | `Com.c`, `CanIf.c`, `crc32.c` | TX Sequence Counter increment, 300 ms RX timeout callback, `CanIf` SPSC ring buffer overflow (`16th` frame), Bootloader IEEE 802.3 CRC32 & 1-bit corruption check |
-| [test_abs_failsafe.c](tests/test_abs_failsafe.c) | `App_Abs.c`, `Rte_Abs.c`, `Com_Cfg_Abs.c` | 300 ms CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x010[1]` crash forces `Motor_Stop()`, 50 Hz ABS stutter braking (`brake > 30%`, speed `> 10 cm/s`) |
-| [test_eps_failsafe.c](tests/test_eps_failsafe.c) | `App_Eps.c`, `Rte_Eps.c`, `Com_Cfg_Eps.c` | Normal `0x100` TX encoding, Airbag `0x010[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%` |
-| [test_airbag_failsafe.c](tests/test_airbag_failsafe.c) | `App_Airbag.c`, `Rte_Airbag.c`, `Com_Cfg_Airbag.c` | Normal `1.0g` safe `0x010[0]` heartbeat, `> 1.5g` impact activates buzzer (`5000 ms`) and broadcasts `0x010[1]` every `100 ms` |
+| Test Suite | Target Modules | Verified Scenarios | CI Status |
+| :--- | :--- | :--- | :---: |
+| [test_bsw_crc.c](tests/test_bsw_crc.c) | `Com.c`, `CanIf.c`, `crc32.c` | TX Sequence Counter increment, 300 ms RX timeout callback, `CanIf` SPSC ring buffer overflow (`16th` frame), Bootloader IEEE 802.3 CRC32 & 1-bit corruption check | PASS |
+| [test_abs_failsafe.c](tests/test_abs_failsafe.c) | `App_Abs.c`, `Rte_Abs.c`, `Com_Cfg_Abs.c` | 300 ms CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x010[1]` crash forces `Motor_Stop()`, 50 Hz ABS stutter braking (`brake > 30%`, speed `> 10 cm/s`) | PASS |
+| [test_eps_failsafe.c](tests/test_eps_failsafe.c) | `App_Eps.c`, `Rte_Eps.c`, `Com_Cfg_Eps.c` | Normal `0x100` TX encoding, Airbag `0x010[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%` | PASS |
+| [test_airbag_failsafe.c](tests/test_airbag_failsafe.c) | `App_Airbag.c`, `Rte_Airbag.c`, `Com_Cfg_Airbag.c` | Normal `1.0g` safe `0x010[0]` heartbeat, `> 1.5g` impact activates buzzer (`5000 ms`) and broadcasts `0x010[1]` every `100 ms` | PASS |
 
 Run locally on Linux / WSL / MSYS2 with `gcc`:
 ```bash
 bash tests/run_tests.sh
 ```
 
+### 2. Hardware Testbench Scenarios
+When validating on the 3-board STM32F103 hardware bench:
+1. **Normal Driving**: Rotate steering/throttle pots on EPS → verify SG90 servo tracks smoothly and ABS drives DC motors via soft-start.
+2. **ABS Stutter Braking**: Press brake (`> 30%`) while wheels spin (`> 10 cm/s`) → verify 50 Hz PWM pulsing prevents wheel lock.
+3. **Crash & Fail-Safe**: Shake MPU6050 (`> 1.5g`) on Airbag → verify 5 s buzzer alert, EPS servo cutoff (`throttle = 0`, `brake = 100%`), and ABS `Motor_Stop()`.
+4. **CAN Disconnect & AutoBusOff Recovery**: Unplug CAN bus on EPS → verify ABS enters `FAULT` after `300 ms` and recovers once reconnected.
