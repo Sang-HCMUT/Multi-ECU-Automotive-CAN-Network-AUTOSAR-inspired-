@@ -28,18 +28,29 @@ graph LR
 | `0x100` | EPS | 50 ms / 500 ms | `[0]`: throttle %, `[1]`: brake %, `[2]`: steering (0–255) |
 | `0x102` | ABS | 50 ms | `[0–1]`: average RPM (big-endian), `[2]`: `abs_active` |
 
-## Build & Flash (Python + USB-UART TTL)
+## Build & Flash (ST-Link SWD / USB-UART TTL)
 
-### Build (CMake + Ninja + `arm-none-eabi-gcc`)
+### 1. Build (CMake + Ninja + `arm-none-eabi-gcc`)
 ```powershell
 cd Airbag   # or EPS / ABS
 cmake --preset Debug
 cmake --build --preset Debug
 ```
 
-### Flash & Monitor via Python (`flash_uart.py`)
+### 2. Flash to `0x08000000` (`flash_uart.py`)
+
+#### Option A: ST-Link (SWD)
+Connect `SWDIO`, `SWCLK`, `GND`, `3V3` (`BOOT0 = 0`) and run:
+```powershell
+python flash_uart.py --node Airbag --method swd
+python flash_uart.py --node EPS --method swd
+python flash_uart.py --node ABS --method swd
+```
+*(Or use `--method auto` to try ST-Link first and automatically fall back to USB-UART.)*
+
+#### Option B: USB-UART TTL (No ST-Link)
 1. Wire `USB-UART TX -> PA10`, `USB-UART RX -> PA9`, `GND -> GND`.
-2. Set `BOOT0 = 1`, `BOOT1 = 0`, press **RESET**, then flash with `flash_uart.py` (`pyserial` + `STM32_Programmer_CLI`):
+2. Set `BOOT0 = 1`, `BOOT1 = 0`, press **RESET**, then run:
 ```powershell
 python flash_uart.py --node Airbag --port COM4
 python flash_uart.py --node EPS --port COM4

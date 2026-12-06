@@ -94,21 +94,18 @@ def select_com_port(requested_port: str | None) -> str:
     return ports[int(choice)].device
 
 
-def flash_firmware(node: str, port: str, baud: int) -> int:
-    cli_path = find_executable(
-        "STM32_Programmer_CLI",
-        DEFAULT_CLI_PATHS,
-        r"C:\ST\**\STM32_Programmer_CLI.exe",
-    )
-    if not cli_path:
-        print("[ERROR] STM32_Programmer_CLI.exe not found.", file=sys.stderr)
-        return 1
+def flash_swd(cli_path: str, app_bin: Path, node: str) -> int:
+    print(f"[INFO] Flashing {node} via ST-Link (SWD) to 0x08000000...")
+    cmd = [cli_path, "-c", "port=SWD", "-w", str(app_bin), "0x08000000", "-v", "-rst"]
+    result = subprocess.run(cmd)
+    if result.returncode == 0:
+        print(f"\n[OK] Flashed {node} via ST-Link (SWD) successfully.")
+    else:
+        print(f"\n[FAIL] ST-Link SWD flash failed (ExitCode={result.returncode}).", file=sys.stderr)
+    return result.returncode
 
-    app_bin = find_binary(node)
-    if not app_bin:
-        print(f"[ERROR] Binary for {node} not found. Build {node} first.", file=sys.stderr)
-        return 1
 
+def flash_uart(cli_path: str, app_bin: Path, node: str, port: str, baud: int) -> int:
     print("\n=== USB-UART TTL WIRING & BOOT0 ===")
     print("  USB-UART TX  ---> STM32 PA10 (USART1_RX)")
     print("  USB-UART RX  ---> STM32 PA9  (USART1_TX)")
@@ -129,7 +126,7 @@ def flash_firmware(node: str, port: str, baud: int) -> int:
         print(f"\n[OK] Flashed {node} successfully to 0x08000000 via {port}.")
         print("Set BOOT0 = 0 and press RESET to run the application.")
     else:
-        print(f"\n[FAIL] Flash failed (ExitCode={result.returncode}).", file=sys.stderr)
+        print(f"\n[FAIL] UART flash failed (ExitCode={result.returncode}).", file=sys.stderr)
     return result.returncode
 
 
@@ -148,9 +145,10 @@ def monitor_serial(port: str, baud: int) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="STM32F103 USB-UART Flasher & Serial Monitor")
+    parser = argparse.ArgumentParser(description="STM32F103 Flasher (ST-Link SWD / USB-UART) & Serial Monitor")
     parser.add_argument("--node", choices=NODES, help="Target ECU node to flash (EPS, ABS, Airbag)")
-    parser.add_argument("--port", help="Serial COM port (e.g. COM4)")
+    parser.add_argument("--method", choices=("auto", "swd", "uart"), default="uart", help="Flash interface: swd (ST-Link), uart (USB-UART TTL), or auto (try SWD then UART)")
+    parser.add_argument("--port", help="Serial COM port for UART flashing or monitor (e.g. COM4)")
     parser.add_argument("--baud", type=int, default=38400, help="UART bootloader baudrate (default: 38400)")
     parser.add_argument("--monitor", action="store_true", help="Open 115200 bps serial monitor after flashing")
     parser.add_argument("--monitor-only", action="store_true", help="Only open 115200 bps serial monitor")
@@ -160,13 +158,39 @@ def main() -> int:
     if not args.monitor_only and not args.node:
         parser.error("--node is required unless --monitor-only is specified")
 
-    port = select_com_port(args.port)
-
     if args.monitor_only:
+        port = select_com_port(args.port)
         monitor_serial(port, args.monitor_baud)
         return 0
 
-    rc = flash_firmware(args.node, port, args.baud)
+    cli_path = find_executable(
+        "STM32_Programmer_CLI",
+        DEFAULT_CLI_PATHS,
+        r"C:\ST\**\STM32_Programmer_CLI.exe",
+    )
+    if not cli_path:
+        print("[ERROR] STM32_Programmer_CLI.exe not found.", file=sys.stderr)
+        return 1
+
+    app_bin = find_binary(args.node)
+    if not app_bin:
+        print(f"[ERROR] Binary for {args.node} not found. Build {args.node} first.", file=sys.stderr)
+        return 1
+
+    rc = 1
+    if args.method in ("auto", "swd"):
+        rc = flash_swd(cli_path, app_bin, args.node)
+        if rc == 0:
+            if args.monitor:
+                port = select_com_port(args.port)
+                monitor_serial(port, args.monitor_baud)
+            return 0
+        if args.method == "swd":
+            return rc
+        print("[INFO] Falling back to USB-UART TTL...")
+
+    port = select_com_port(args.port)
+    rc = flash_uart(cli_path, app_bin, args.node, port, args.baud)
     if rc == 0 and args.monitor:
         input("Set BOOT0 = 0, press Enter, then press RESET on STM32 to start logging...")
         monitor_serial(port, args.monitor_baud)
