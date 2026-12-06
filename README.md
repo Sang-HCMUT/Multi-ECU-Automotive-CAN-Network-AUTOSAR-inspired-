@@ -17,8 +17,9 @@ graph LR
 ```
 
 - **EPS (`EPS/`)**: Reads steering & brake potentiometers via `ADC1 + DMA`, smooths servo steering (`TIM3_CH1`) using EMA filtering, hysteresis deadband, and slew-rate limiting, enters idle sleep after 3 s of inactivity, and transmits `0x100` (50 ms active / 500 ms idle).
-- **ABS (`ABS/`)**: Counts wheel encoder pulses via `EXTI` (`PA4`, `PA5`), drives 4-channel H-bridge PWM (`TIM3`) with soft-start ramping, performs 10 Hz ABS stutter braking (`brake > 30%`, `RPM < 100`), and transmits `0x102` (50 ms).
-- **Airbag (`Airbag/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g`), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x010[1]` every 100 ms, and outputs telemetry over `USART1` (115200 bps).
+- **ABS (`ABS/`)**: Counts wheel encoder pulses via `EXTI` (`PA4`, `PA5`) with atomic critical-section capture (`__disable_irq`/`__enable_irq`), drives 4-channel H-bridge PWM (`TIM3`) with soft-start ramping, performs 10 Hz ABS stutter braking (`brake > 30%`, `RPM < 100`), enforces a `1200 ms` CAN RX timeout fail-safe, and transmits `0x102` (50 ms).
+- **Airbag (`Airbag/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g` via squared-magnitude threshold), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x010` (`data[0] = 1`) every 100 ms, and logs CAN bus telemetry plus `CAN_ESR` (`TEC`/`REC`) error counters over `USART1` (115200 bps).
+- **CAN Reliability (All Nodes)**: Configured `bxCAN` with hardware acceptance filtering (`FilterMaskId = 0x0000`) and `AutoBusOff = ENABLE` for automatic bus-off recovery.
 
 ## CAN Bus Matrix (500 kbps, Standard ID)
 
@@ -77,9 +78,9 @@ Host-based C unit and fail-safe tests reside under `tests/` (using STM32 HAL moc
 
 | Test Suite | Target Firmware | Verified Scenarios |
 | :--- | :--- | :--- |
-| [test_abs.c](tests/test_abs.c) | `ABS/Core/Src/main.c` | `1200 ms` CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x010[1]` crash stop & recovery, `10 Hz` ABS stutter braking + `0x102` TX |
-| [test_eps.c](tests/test_eps.c) | `EPS/Core/Src/main.c` | Active steering `0x100` TX, Airbag `0x010[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%`, `3 s` idle sleep |
-| [test_airbag.c](tests/test_airbag.c) | `Airbag/Core/Src/main.c` | `1.0g` safe `0x010[0]` heartbeat, I2C error resilience, `> 5.0g` impact triggers buzzer (`5000 ms`) + `0x010[1]` broadcast, CAN sniffer RX (`0x100`, `0x102`) |
+| [test_abs.c](tests/test_abs.c) | `ABS/Core/Src/main.c` | `1200 ms` CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x010` (`data[0] = 1`) crash stop & recovery, `10 Hz` ABS stutter braking + `0x102` TX |
+| [test_eps.c](tests/test_eps.c) | `EPS/Core/Src/main.c` | Active steering `0x100` TX, Airbag `0x010` (`data[0] = 1`) crash disables Servo PWM and forces `throttle = 0`, `brake = 100%`, `3 s` idle sleep |
+| [test_airbag.c](tests/test_airbag.c) | `Airbag/Core/Src/main.c` | `1.0g` safe `0x010` (`data[0] = 0`) heartbeat, I2C error resilience, `> 5.0g` impact triggers buzzer (`5000 ms`) + `0x010` (`data[0] = 1`) broadcast, CAN sniffer RX (`0x100`, `0x102`) |
 
 Run locally on Linux / WSL / MSYS2 with `gcc`:
 ```bash
