@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STM32 Multi-ECU — Interactive AUTOSAR Portfolio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --primary: #0284c7;
+      --primary-foreground: #ffffff;
+      --secondary: #1e293b;
+      --secondary-foreground: #e2e8f0;
+      --code-foreground: #cbd5e1;
+      --chart-1: #38bdf8;
+      --chart-2: #34d399;
+      --chart-3: #fbbf24;
+    }
+    @keyframes activePulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.85); }
+      50% { box-shadow: 0 0 0 7px rgba(250, 204, 21, 0); }
+    }
+    .blk { transition: all 0.22s ease; cursor: pointer; }
+    .blk:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .blk-active {
+      outline: 3px solid #facc15 !important;
+      animation: activePulse 1.05s infinite;
+      position: relative;
+      z-index: 10;
+    }
+    .blk-dim { opacity: 0.35; filter: grayscale(35%); }
+    .bus-active {
+      border-color: #facc15 !important;
+      box-shadow: 0 0 18px rgba(250, 204, 21, 0.25);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen p-4 md:p-8 font-sans">
+  <div class="max-w-7xl mx-auto space-y-6">
+
+    <!-- HERO -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-2 max-w-4xl">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-medium">
+            <span>Automotive Embedded Systems Portfolio</span>
+            <span>•</span>
+            <span>STM32F103C8Tx × 3 + ESP32 OTA</span>
+          </div>
+          <h1 class="text-2xl md:text-3xl font-bold tracking-tight">
+            Multi-ECU Lightweight AUTOSAR Firmware &amp; Wireless CAN FOTA
+          </h1>
+          <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">
+            Hệ thống điều khiển phân tán 3 ECU (<strong>EPS</strong>, <strong>ABS</strong>, <strong>Airbag</strong>) với kiến trúc phân lớp
+            <strong>1 chiều chuẩn AUTOSAR</strong>: lõi <code>common/</code> (<code>autosar_core</code>) độc lập hoàn toàn với từng ECU,
+            RTE &amp; cấu hình PDU tách riêng theo từng node, lập lịch tập trung qua <code>SchM</code>, hàng đợi CAN ISR→Main Loop an toàn,
+            và cập nhật firmware không dây qua <strong>ESP32 Wi-Fi Web OTA → CAN Bootloader</strong>.
+          </p>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+          <div class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+            <div class="text-[var(--muted-foreground)]">Core Library</div>
+            <div class="font-bold">ECU-Agnostic</div>
+          </div>
+          <div class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+            <div class="text-[var(--muted-foreground)]">Scheduler</div>
+            <div class="font-bold">SchM Cooperative</div>
+          </div>
+          <div class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+            <div class="text-[var(--muted-foreground)]">ISR Safety</div>
+            <div class="font-bold">SPSC Queue + DET</div>
+          </div>
+          <div class="px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+            <div class="text-[var(--muted-foreground)]">FOTA</div>
+            <div class="font-bold">CRC32 + ACK 0x403</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN TABS -->
+    <nav class="flex flex-wrap gap-2 border-b border-[var(--border)] pb-3">
+      <button onclick="switchTab('topo')" id="tab-topo" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">
+        1. Kiến trúc AUTOSAR 3 ECU (Tương tác)
+      </button>
+      <button onclick="switchTab('detail')" id="tab-detail" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+        2. Thiết kế Phân lớp &amp; An toàn
+      </button>
+      <button onclick="switchTab('can')" id="tab-can" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+        3. Ma trận CAN &amp; Bootloader FOTA
+      </button>
+      <button onclick="switchTab('metrics')" id="tab-metrics" class="tab-btn px-4 py-2 rounded-lg text-sm font-medium border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+        4. Footprint &amp; Memory Map
+      </button>
+    </nav>
+
+    <!-- ==================== TAB 1: MULTI-ECU INTERACTIVE AUTOSAR ==================== -->
+    <section id="panel-topo" class="tab-panel space-y-5">
+
+      <!-- Scenario Controls -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-semibold text-[var(--muted-foreground)]">Mô phỏng End-to-End qua các tầng AUTOSAR:</span>
+            <button onclick="startScenario('drive')" id="btn-drive" class="scen-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:bg-[var(--secondary)]">
+              ▶ 1. Đạp ga &amp; Lái (EPS → ABS)
+            </button>
+            <button onclick="startScenario('brake')" id="btn-brake" class="scen-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:bg-[var(--secondary)]">
+              ▶ 2. Phanh gấp ABS (&gt;30%)
+            </button>
+            <button onclick="startScenario('crash')" id="btn-crash" class="scen-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:bg-[var(--secondary)]">
+              ▶ 3. Va chạm 1.5g (Airbag → Cắt EPS &amp; ABS)
+            </button>
+            <button onclick="startScenario('ota')" id="btn-ota" class="scen-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] hover:bg-[var(--secondary)]">
+              ▶ 4. Wi-Fi OTA (ESP32 → ABS Bootloader)
+            </button>
+          </div>
+          <button onclick="resetSim()" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+            ↺ Dừng / Reset
+          </button>
+        </div>
+
+        <!-- Legend -->
+        <div class="flex flex-wrap items-center gap-4 text-[11px] text-[var(--muted-foreground)] pt-1 border-t border-[var(--border)]">
+          <span class="font-semibold text-[var(--foreground)]">Quy ước màu AUTOSAR:</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-slate-600 inline-block"></span> Application (SW-C)</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-orange-500 inline-block"></span> Node-Specific RTE</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-indigo-400 inline-block"></span> ECU-Agnostic BSW &amp; SchM</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-emerald-400 inline-block"></span> Complex Drivers / Sensors</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-rose-400 inline-block"></span> MCAL (Can_Drv / Dio / Gpt)</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-zinc-900 border border-zinc-600 inline-block"></span> MCU Hardware / HAL</span>
+        </div>
+      </div>
+
+      <!-- Main Grid -->
+      <div class="grid lg:grid-cols-12 gap-5 items-start">
+
+        <!-- LEFT: 3 ECU STACKS + SHARED CAN BUS (8 cols) -->
+        <div class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 md:p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold">Kiến trúc AUTOSAR 1 Chiều trên 3 ECU STM32</h2>
+            <span class="text-[11px] text-[var(--muted-foreground)]">Click bất kỳ khối nào để xem code thật</span>
+          </div>
+
+          <div class="grid md:grid-cols-3 gap-3">
+
+            <!-- ECU 1: EPS -->
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--background)] p-2.5 space-y-2">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-bold">ECU 1: EPS</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--secondary)]">NODE_ID = 1</span>
+              </div>
+              <div onclick="showInspector('eps_app')" id="eps-app" class="blk rounded-lg p-2.5 text-white text-xs" style="background:linear-gradient(135deg,#475569,#334155)">
+                <div class="font-bold">App_Eps.c</div>
+                <div class="text-[10px] text-slate-200 mt-0.5">EMA + Slew Rate • Idle 3s • 10 ms</div>
+              </div>
+              <div onclick="showInspector('rte_eps')" id="eps-rte" class="blk rounded-lg p-2 text-white text-xs" style="background:linear-gradient(135deg,#fb923c,#ea580c)">
+                <div class="font-bold">Rte_Eps.c + Com_Cfg_Eps</div>
+                <div class="text-[10px] text-orange-50">TX 0x100 • RX 0x010</div>
+              </div>
+              <div class="grid grid-cols-12 gap-1.5">
+                <div class="col-span-8 space-y-1.5">
+                  <div onclick="showInspector('bsw')" id="eps-bsw" class="blk rounded-lg p-2 text-slate-950 text-[11px]" style="background:linear-gradient(135deg,#a5b4fc,#818cf8)">
+                    <div class="font-bold">BSW + SchM</div>
+                    <div class="text-[10px]">Com • CanIf(Q) • Diag</div>
+                  </div>
+                  <div onclick="showInspector('mcal')" id="eps-mcal" class="blk rounded-lg p-2 text-slate-950 text-[11px]" style="background:linear-gradient(135deg,#fca5a5,#f87171)">
+                    <div class="font-bold">MCAL</div>
+                    <div class="text-[10px]">Can_Drv • Dio • Gpt</div>
+                  </div>
+                </div>
+                <div onclick="showInspector('cdd_eps')" id="eps-cdd" class="blk col-span-4 rounded-lg p-1.5 text-slate-950 text-[10px] flex flex-col justify-between" style="background:linear-gradient(160deg,#34d399,#10b981)">
+                  <div class="font-bold leading-tight">CDD</div>
+                  <div class="font-mono text-[9px] space-y-0.5">
+                    <div>Adc</div>
+                    <div>Pwm</div>
+                  </div>
+                </div>
+              </div>
+              <div onclick="showInspector('hal_eps')" id="eps-hal" class="blk rounded-lg p-2 text-white text-[10px] font-mono border border-zinc-700" style="background:#18181b">
+                PA0/PA2 ADC • PA4 Btn • TIM3 • CAN
+              </div>
+            </div>
+
+            <!-- ECU 2: ABS -->
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--background)] p-2.5 space-y-2">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-bold">ECU 2: ABS</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--secondary)]">NODE_ID = 2</span>
+              </div>
+              <div onclick="showInspector('abs_app')" id="abs-app" class="blk rounded-lg p-2.5 text-white text-xs" style="background:linear-gradient(135deg,#475569,#334155)">
+                <div class="font-bold">App_Abs.c</div>
+                <div class="text-[10px] text-slate-200 mt-0.5">Soft-start • Stutter ABS • 10 ms</div>
+              </div>
+              <div onclick="showInspector('rte_abs')" id="abs-rte" class="blk rounded-lg p-2 text-white text-xs" style="background:linear-gradient(135deg,#fb923c,#ea580c)">
+                <div class="font-bold">Rte_Abs.c + Com_Cfg_Abs</div>
+                <div class="text-[10px] text-orange-50">RX 0x100/0x010 • TX 0x101</div>
+              </div>
+              <div class="grid grid-cols-12 gap-1.5">
+                <div class="col-span-8 space-y-1.5">
+                  <div onclick="showInspector('bsw')" id="abs-bsw" class="blk rounded-lg p-2 text-slate-950 text-[11px]" style="background:linear-gradient(135deg,#a5b4fc,#818cf8)">
+                    <div class="font-bold">BSW + SchM</div>
+                    <div class="text-[10px]">Com • CanIf(Q) • Diag</div>
+                  </div>
+                  <div onclick="showInspector('mcal')" id="abs-mcal" class="blk rounded-lg p-2 text-slate-950 text-[11px]" style="background:linear-gradient(135deg,#fca5a5,#f87171)">
+                    <div class="font-bold">MCAL</div>
+                    <div class="text-[10px]">Can_Drv • Gpt</div>
+                  </div>
+                </div>
+                <div onclick="showInspector('cdd_abs')" id="abs-cdd" class="blk col-span-4 rounded-lg p-1.5 text-slate-950 text-[10px] flex flex-col justify-between" style="background:linear-gradient(160deg,#34d399,#10b981)">
+                  <div class="font-bold leading-tight">CDD</div>
+                  <div class="font-mono text-[9px] space-y-0.5">
+                    <div>Pwm</div>
+                    <div>4-Ch</div>
+                  </div>
+                </div>
+              </div>
+              <div onclick="showInspector('hal_abs')" id="abs-hal" class="blk rounded-lg p-2 text-white text-[10px] font-mono border border-zinc-700" style="background:#18181b">
+                PA4/PA5 EXTI Enc • TIM3 H-Bridge • CAN
+              </div>
+            </div>
+
+            <!-- ECU 3: AIRBAG -->
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--background)] p-2.5 space-y-2">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-bold">ECU 3: Airbag</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--secondary)]">NODE_ID = 3</span>
+              </div>
+              <div onclick="showInspector('airbag_app')" id="air-app" class="blk rounded-lg p-2.5 text-white text-xs" style="background:linear-gradient(135deg,#475569,#334155)">
+                <div class="font-bold">App_Airbag.c</div>
+                <div class="text-[10px] text-slate-200 mt-0.5">Vector &gt;1.5g • Buzzer 5s • 15 ms</div>
+              </div>
+              <div onclick="showInspector('rte_air')" id="air-rte" class="blk rounded-lg p-2 text-white text-xs" style="background:linear-gradient(135deg,#fb923c,#ea580c)">
+                <div class="font-bold">Rte_Airbag.c + Com_Cfg</div>
+                <div class="text-[10px] text-orange-50">1× I2C Read • TX 0x010</div>
+              </div>
+              <div class="grid grid-cols-12 gap-1.5">
+                <div class="col-span-8 space-y-1.5">
+                  <div onclick="showInspector('bsw')" id="air-bsw" class="blk rounded-lg p-2 text-slate-950 text-[11px]" style="background:linear-gradient(135deg,#a5b4fc,#818cf8)">
+                    <div class="font-bold">BSW + SchM</div>
+                    <div class="text-[10px]">Com • CanIf(Q) • Diag</div>
+                  </div>
+                  <div onclick="showInspector('mcal')" id="air-mcal" class="blk rounded-lg p-2 text-slate-950 text-[11px]" style="background:linear-gradient(135deg,#fca5a5,#f87171)">
+                    <div class="font-bold">MCAL</div>
+                    <div class="text-[10px]">Can_Drv • Gpt</div>
+                  </div>
+                </div>
+                <div onclick="showInspector('cdd_air')" id="air-cdd" class="blk col-span-4 rounded-lg p-1.5 text-slate-950 text-[10px] flex flex-col justify-between" style="background:linear-gradient(160deg,#34d399,#10b981)">
+                  <div class="font-bold leading-tight">CDD</div>
+                  <div class="font-mono text-[9px] space-y-0.5">
+                    <div>Mpu</div>
+                    <div>Pwm</div>
+                  </div>
+                </div>
+              </div>
+              <div onclick="showInspector('hal_air')" id="air-hal" class="blk rounded-lg p-2 text-white text-[10px] font-mono border border-zinc-700" style="background:#18181b">
+                I2C2 MPU6050 • TIM2 Buzzer • CAN
+              </div>
+            </div>
+
+          </div>
+
+          <!-- SHARED HIGH-SPEED CAN BUS BAR -->
+          <div id="can-bus-bar" class="rounded-xl border-2 border-[var(--border)] bg-[var(--background)] p-3.5 transition-all">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/40 font-mono text-xs font-bold">CAN BUS 500 kbps</span>
+                <span id="bus-frame-label" class="text-xs font-mono text-[var(--muted-foreground)]">
+                  Idle — Sẵn sàng truyền thông liên ECU
+                </span>
+              </div>
+              <div onclick="showInspector('esp32_ota')" id="blk-esp32" class="blk px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[11px] font-mono">
+                📡 ESP32 Wi-Fi Web OTA Node
+              </div>
+            </div>
+          </div>
+
+          <!-- Key Architectural Guarantees -->
+          <div class="grid sm:grid-cols-3 gap-3 text-xs pt-1">
+            <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-semibold">1. Phụ thuộc 1 chiều tuyệt đối</div>
+              <div class="text-[var(--muted-foreground)] mt-1">
+                <code>Com.c</code> không <code>#include "Rte.h"</code>; đẩy RX/Timeout lên RTE qua callback đăng ký lúc <code>Rte_Init()</code>.
+              </div>
+            </div>
+            <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-semibold">2. An toàn ISR → Main Loop</div>
+              <div class="text-[var(--muted-foreground)] mt-1">
+                <code>CanIf_RxIndication()</code> trong ISR chỉ push vào SPSC Ring Buffer 16 phần tử; <code>CanIf_MainFunction()</code> xử lý ngoài ngắt.
+              </div>
+            </div>
+            <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-semibold">3. Lập lịch tập trung SchM</div>
+              <div class="text-[var(--muted-foreground)] mt-1">
+                <code>main()</code> chỉ gọi <code>SchM_MainFunction()</code> để điều phối CanIf (0ms), Com/App (10-15ms), Diag (100ms).
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: LIVE STEP & CODE INSPECTOR (4 cols) -->
+        <aside class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between border-b border-[var(--border)] pb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Firmware Inspector</span>
+            <span id="insp-tag" class="px-2 py-0.5 rounded text-[11px] font-mono bg-[var(--secondary)] text-[var(--secondary-foreground)]">BSW</span>
+          </div>
+
+          <div class="space-y-1.5">
+            <h3 id="insp-title" class="text-base font-bold">Kiến trúc 1 chiều &amp; SPSC Queue</h3>
+            <p id="insp-desc" class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+              Nhấn các nút <strong>Kịch bản 1–4</strong> để xem dòng dữ liệu chạy qua từng tầng trên 3 ECU, hoặc click trực tiếp vào từng khối màu.
+            </p>
+          </div>
+
+          <div id="sim-progress" class="hidden p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 space-y-1">
+            <div id="sim-step-num" class="text-[11px] font-mono font-bold text-amber-400">STEP 1/6</div>
+            <div id="sim-step-msg" class="text-xs leading-relaxed"></div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold">Code thật trong Repo:</span>
+              <span id="insp-file" class="font-mono text-[11px] text-[var(--muted-foreground)]">common/bsw/CanIf.c</span>
+            </div>
+            <pre id="insp-code" class="text-[11px] font-mono p-3 rounded-xl border border-[var(--border)] bg-[var(--background)] overflow-x-auto leading-relaxed text-[var(--code-foreground)]">/* ISR: chi day vao queue, khong goi COM/RTE */
+void CanIf_RxIndication(uint32_t id, const uint8_t* data, uint8_t dlc) {
+    uint8_t next = (rx_head + 1U) % CANIF_RX_QUEUE_SIZE;
+    if (next == rx_tail) { canif_rx_overflow_cnt++; return; }
+    ...
+}
+/* Main Loop: rut queue an toan cho snapshot */
+void CanIf_MainFunction(void) { ... }</pre>
+          </div>
+        </aside>
+
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: LAYERED DESIGN & SAFETY ==================== -->
+    <section id="panel-detail" class="tab-panel hidden space-y-6">
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-4">
+          <h2 class="text-lg font-semibold">Tách biệt Lõi <code>common/</code> vs Cấu hình từng ECU</h2>
+          <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
+            <code>common/CMakeLists.txt</code> đóng gói <code>autosar_core</code> hoàn toàn độc lập với ABS, EPS hay Airbag.
+            Mỗi ECU chỉ khai báo bảng PDU trong <code>Com_Cfg_*.c</code>, ánh xạ signal trong <code>Rte_*.c</code> và truyền <code>&amp;EcuM_Config_*</code> vào <code>EcuM_Init()</code>.
+          </p>
+          <div class="space-y-2 text-xs font-mono">
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-bold text-[var(--foreground)]">1. Callback-based COM (No circular dependency)</div>
+              <div class="text-[var(--muted-foreground)] mt-1"><code>Com_RegisterRxCallback(Rte_OnComRx, Rte_OnComTimeout)</code> giúp COM không biết gì về RTE.</div>
+            </div>
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-bold text-[var(--foreground)]">2. Hardware Abstraction đầy đủ (Dio &amp; Mpu6050)</div>
+              <div class="text-[var(--muted-foreground)] mt-1"><code>Dio_ReadChannel(DIO_CH_BRAKE_BTN)</code> và <code>Mpu6050_ReadAccel()</code> tách sạch HAL khỏi RTE.</div>
+            </div>
+            <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <div class="font-bold text-[var(--foreground)]">3. Cooperative Scheduler (SchM.c)</div>
+              <div class="text-[var(--muted-foreground)] mt-1">Giữ pha <code>last_run_tick += period</code> (resync nếu trễ ≥ 2 chu kỳ) cho CanIf, Com, Diag và App.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-4">
+          <h2 class="text-lg font-semibold">Cơ chế An toàn &amp; Chẩn đoán (BSW Safety)</h2>
+          <ul class="space-y-3 text-xs text-[var(--muted-foreground)]">
+            <li class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <strong class="text-[var(--foreground)]">Strict DLC &amp; DET Reporting:</strong>
+              <code>Com_SendPdu()</code> từ chối và báo <code>Det_ReportError()</code> nếu kích thước payload không khớp cấu hình PDU.
+            </li>
+            <li class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <strong class="text-[var(--foreground)]">Single-Shot Timeout từ lúc Boot:</strong>
+              <code>Com_Init()</code> gán <code>rx_last_tick</code> ban đầu để phát hiện mất tín hiệu ngay cả khi chưa từng nhận frame đầu tiên; cờ <code>rx_timed_out</code> đảm bảo chỉ báo timeout 1 lần cho đến khi có frame mới.
+            </li>
+            <li class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)]">
+              <strong class="text-[var(--foreground)]">CAN Queue Overflow Detection:</strong>
+              <code>CanIf</code> đếm số frame bị rớt qua <code>CanIf_GetRxOverflowCount()</code> và báo <code>DET_E_BUFFER_OVERFLOW</code> trong main loop.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: CAN MATRIX & FOTA ==================== -->
+    <section id="panel-can" class="tab-panel hidden space-y-6">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-4 overflow-x-auto">
+        <h2 class="text-lg font-semibold">Bảng Quy Hoạch CAN Bus &amp; FOTA Protocol (500 kbps)</h2>
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2.5 pr-4">CAN ID</th>
+              <th class="py-2.5 pr-4">Message</th>
+              <th class="py-2.5 pr-4">Sender → Receiver</th>
+              <th class="py-2.5 pr-4">DLC</th>
+              <th class="py-2.5 pr-4">Chu kỳ</th>
+              <th class="py-2.5">Payload</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)]">
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x010</td><td class="py-2 pr-4">AirbagStatus</td><td class="py-2 pr-4">Airbag → EPS, ABS</td><td class="py-2 pr-4 font-mono">2</td><td class="py-2 pr-4">500 / 100 ms</td><td class="py-2 text-[var(--muted-foreground)]"><code>deploy</code> (0/1), <code>seq_counter</code></td></tr>
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x100</td><td class="py-2 pr-4">AbsCtrl</td><td class="py-2 pr-4">EPS → ABS</td><td class="py-2 pr-4 font-mono">5</td><td class="py-2 pr-4">50 / 500 ms</td><td class="py-2 text-[var(--muted-foreground)]"><code>throttle_adc(12b)</code>, <code>brake_%</code>, <code>dir</code>, <code>seq_counter</code></td></tr>
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x101</td><td class="py-2 pr-4">AbsSpeed</td><td class="py-2 pr-4">ABS → Bus</td><td class="py-2 pr-4 font-mono">4</td><td class="py-2 pr-4">500 ms</td><td class="py-2 text-[var(--muted-foreground)]"><code>wheel1_cmps</code>, <code>wheel2_cmps</code>, <code>motor_state</code>, <code>seq_counter</code></td></tr>
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x211–0x213</td><td class="py-2 pr-4">Diagnostic</td><td class="py-2 pr-4">EPS / ABS / Airbag</td><td class="py-2 pr-4 font-mono">8</td><td class="py-2 pr-4">100 ms</td><td class="py-2 text-[var(--muted-foreground)]"><code>LEC</code>, <code>TEC</code>, <code>REC</code>, <code>EWGF</code>, <code>EPVF</code>, <code>BOFF</code>, <code>ErrState</code></td></tr>
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x402</td><td class="py-2 pr-4">FotaJumpCmd</td><td class="py-2 pr-4">ESP32 → Target App</td><td class="py-2 pr-4 font-mono">2</td><td class="py-2 pr-4">On-demand</td><td class="py-2 text-[var(--muted-foreground)]"><code>TargetNodeId</code> (1/2/3), <code>0x5A</code> (Magic Key)</td></tr>
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x400 / 0x401</td><td class="py-2 pr-4">FotaHdr / Data</td><td class="py-2 pr-4">ESP32 → Bootloader</td><td class="py-2 pr-4 font-mono">8</td><td class="py-2 pr-4">FOTA</td><td class="py-2 text-[var(--muted-foreground)]"><code>Size(24b)+NodeId+CRC32</code> / <code>Firmware Chunks</code></td></tr>
+            <tr><td class="py-2 pr-4 font-mono font-semibold">0x403</td><td class="py-2 pr-4">FotaAck</td><td class="py-2 pr-4">Bootloader → ESP32</td><td class="py-2 pr-4 font-mono">2</td><td class="py-2 pr-4">Per-Frame</td><td class="py-2 text-[var(--muted-foreground)]"><code>NodeId</code>, <code>Status</code> (0x01 Ready, 0x02 Chunk, 0x03 Done, 0xEx Err)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: MEMORY & BUILD ==================== -->
+    <section id="panel-metrics" class="tab-panel hidden space-y-6">
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-4">
+          <h2 class="text-lg font-semibold">Firmware Footprint (arm-none-eabi-gcc Debug)</h2>
+          <div class="space-y-3 text-xs">
+            <div>
+              <div class="flex justify-between mb-1"><span>ABS.elf — Flash (24,248 B / 46 KB)</span><span class="font-mono">51.48%</span></div>
+              <div class="w-full h-2.5 rounded-full bg-[var(--secondary)] overflow-hidden"><div class="h-full bg-[var(--chart-1)]" style="width:51.48%"></div></div>
+              <div class="text-[var(--muted-foreground)] mt-1">RAM: 2,480 B / 20 KB (12.11%)</div>
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span>EPS.elf — Flash (28,000 B / 46 KB)</span><span class="font-mono">59.44%</span></div>
+              <div class="w-full h-2.5 rounded-full bg-[var(--secondary)] overflow-hidden"><div class="h-full bg-[var(--chart-2)]" style="width:59.44%"></div></div>
+              <div class="text-[var(--muted-foreground)] mt-1">RAM: 2,592 B / 20 KB (12.66%)</div>
+            </div>
+            <div>
+              <div class="flex justify-between mb-1"><span>Airbag.elf — Flash (39,000 B / 46 KB)</span><span class="font-mono">82.80%</span></div>
+              <div class="w-full h-2.5 rounded-full bg-[var(--secondary)] overflow-hidden"><div class="h-full bg-[var(--chart-3)]" style="width:82.80%"></div></div>
+              <div class="text-[var(--muted-foreground)] mt-1">RAM: 2,992 B / 20 KB (14.61%)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6 space-y-3 text-xs">
+          <h2 class="text-lg font-semibold">STM32F103C8 Flash Memory Map (64 KB)</h2>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] flex justify-between"><span><strong>Bootloader</strong> (16 KB) — CAN FOTA + CRC32</span><code class="font-mono">0x08000000</code></div>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] flex justify-between"><span><strong>Application</strong> (46 KB) — <code>VECT_TAB_OFFSET = 0x4000</code></span><code class="font-mono">0x08004000</code></div>
+          <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--background)] flex justify-between"><span><strong>Metadata</strong> (2 KB) — ValidFlag, CRC32, Size, NodeId</span><code class="font-mono">0x0800F800</code></div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const INSPECT_DATA = {
+      eps_app: {
+        tag: 'SW-C (Node 1)',
+        title: 'EPS Application (App_Eps.c)',
+        desc: 'Đọc ga/vô lăng từ Rte_Eps, lọc EMA + Slew Rate để lái Servo, tự vào Idle Mode sau 3s và phát lệnh điều khiển 0x100.',
+        file: 'EPS/Core/Src/App_Eps.c',
+        code: `uint16_t steering_raw = Rte_Get_SteeringRaw();
+uint16_t throttle_raw = Rte_Get_ThrottleRaw();
+if (Rte_Get_EmergencyState()) {
+    throttle_adc = 0; brake_percent = 100;
+}
+Rte_Write_AbsCtrl(throttle_adc, brake_percent, 0);`
+      },
+      abs_app: {
+        tag: 'SW-C (Node 2)',
+        title: 'ABS Application (App_Abs.c)',
+        desc: 'Đọc lệnh từ Rte_Abs, giám sát CAN Timeout 300ms, tính tốc độ encoder mỗi 50ms, thực thi ABS nhấp nhả khi phanh > 30%.',
+        file: 'ABS/Core/Src/App_Abs.c',
+        code: `Rte_Read_AbsCtrl(&adc_val, &brake_percent, &dir);
+if (brake_percent > 30 && avg_speed > 10) {
+    if (now % 100 < 50) pwm_brake = 0; // Stutter ABS
+}
+Rte_Write_AbsSpeed(w1_cmps, w2_cmps, motor_state);`
+      },
+      airbag_app: {
+        tag: 'SW-C (Node 3)',
+        title: 'Airbag Application (App_Airbag.c)',
+        desc: 'Đọc 1 mẫu gia tốc 3 trục mỗi chu kỳ 15ms qua Rte_Read_Accel(). Nếu vector > 1.5g, bật Buzzer 5s và phát khẩn cấp 0x010.',
+        file: 'Airbag/Core/Src/App_Airbag.c',
+        code: `float Ax = 0.0f, Ay = 0.0f, Az = 0.0f;
+if (!Rte_Read_Accel(&Ax, &Ay, &Az)) return;
+if (sqrtf(Ax*Ax + Ay*Ay + Az*Az) > 1.5f) {
+    Rte_Write_AirbagStatus(1);
+}`
+      },
+      rte_eps: {
+        tag: 'Node RTE (EPS)',
+        title: 'EPS RTE & Com Config',
+        desc: 'Định nghĩa riêng cho EPS: đọc Adc/Dio, đăng ký nhận 0x010 (AirbagStatus) và gửi PDU 0x100 qua Com_SendPdu().',
+        file: 'EPS/Core/Src/Rte_Eps.c',
+        code: `void Rte_Init(void) {
+    Adc_Init();
+    Com_RegisterRxCallback(Rte_OnComRx, NULL);
+}
+uint16_t Rte_Get_BrakeRaw(void) {
+    return (Dio_ReadChannel(DIO_CH_BRAKE_BTN) == DIO_LOW) ? 4095U : 0U;
+}`
+      },
+      rte_abs: {
+        tag: 'Node RTE (ABS)',
+        title: 'ABS RTE & Com Config',
+        desc: 'Định nghĩa riêng cho ABS: nhận AbsCtrl (0x100) + AirbagStatus (0x010), xử lý callback timeout đặt phanh 100% an toàn.',
+        file: 'ABS/Core/Src/Rte_Abs.c',
+        code: `static void Rte_OnComTimeout(uint16_t pdu_id) {
+    if (pdu_id == ABS_PDU_RX_CTRL) {
+        rte_abs_adc = 0U; rte_abs_brake = 100U;
+    }
+}`
+      },
+      rte_air: {
+        tag: 'Node RTE (Airbag)',
+        title: 'Airbag RTE & Com Config',
+        desc: 'Định nghĩa riêng cho Airbag: khởi tạo Mpu6050, đọc 1 giao dịch I2C 6-byte cho cả 3 trục và gửi PDU 0x010.',
+        file: 'Airbag/Core/Src/Rte_Airbag.c',
+        code: `bool Rte_Read_Accel(float* ax, float* ay, float* az) {
+    Mpu6050_AccelDataType d;
+    if (!Mpu6050_ReadAccel(&d)) return false;
+    *ax = d.ax_g; *ay = d.ay_g; *az = d.az_g;
+    return true;
+}`
+      },
+      bsw: {
+        tag: 'BSW & SchM',
+        title: 'ECU-Agnostic BSW & Scheduler',
+        desc: 'CanIf đẩy RX frame vào SPSC queue trong ISR và xử lý ngoài ngắt; Com kiểm tra DLC chặt + timeout 1 lần; SchM điều phối theo chu kỳ.',
+        file: 'common/bsw/CanIf.c & Com.c',
+        code: `if (rx->timeout_ms > 0U && !rx_timed_out[i] && (now - rx_last_tick[i]) > rx->timeout_ms) {
+    rx_timed_out[i] = true;
+    com_timeout_cb(rx->pdu_id);
+}`
+      },
+      mcal: {
+        tag: 'MCAL',
+        title: 'CAN, Dio & GPT Drivers',
+        desc: 'Can_Drv đọc/ghi bxCAN & thanh ghi CAN_ESR; Dio bọc GPIO nút phanh; Gpt cung cấp tick hệ thống.',
+        file: 'common/mcal/Can_Drv.c & Dio.c',
+        code: `void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* h) {
+    HAL_CAN_GetRxMessage(h, CAN_RX_FIFO0, &hdr, data);
+    CanIf_RxIndication(hdr.StdId, data, hdr.DLC);
+}`
+      },
+      cdd_eps: { tag: 'CDD (EPS)', title: 'ADC DMA & PWM Servo', desc: 'Đọc 2 kênh ADC bằng DMA và xuất xung PWM Servo trên TIM3.', file: 'common/mcal/Adc.c & Pwm.c', code: 'HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, 2);' },
+      cdd_abs: { tag: 'CDD (ABS)', title: '4-Channel H-Bridge PWM', desc: 'Điều khiển 4 kênh PWM TIM3 cho 2 động cơ bánh xe.', file: 'common/mcal/Pwm.c', code: 'Pwm_SetDutyCycle(PWM_CH_ABS_L1A, duty);' },
+      cdd_air: { tag: 'CDD (Airbag)', title: 'Mpu6050 Driver & Buzzer', desc: 'Đọc 6 byte gia tốc MPU6050 qua I2C trong 1 giao dịch và điều khiển còi TIM2.', file: 'common/mcal/Mpu6050.c', code: 'I2c_ReadRegister(MPU6050_I2C_ADDR, 0x3BU, raw, 6U);' },
+      hal_eps: { tag: 'HAL (EPS)', title: 'STM32F103 Hardware — EPS', desc: 'bxCAN PB8/PB9, ADC1+DMA, GPIO PA4, TIM3 Servo.', file: 'EPS/Core/Src/main.c', code: 'EcuM_Init(&EcuM_Config_Eps); Rte_Init(); SchM_AddTask(App_Eps_MainFunction, 10U);' },
+      hal_abs: { tag: 'HAL (ABS)', title: 'STM32F103 Hardware — ABS', desc: 'bxCAN PB8/PB9, EXTI PA4/PA5 Encoder, TIM3 H-Bridge.', file: 'ABS/Core/Src/main.c', code: 'EcuM_Init(&EcuM_Config_Abs); Rte_Init(); SchM_AddTask(App_Abs_MainFunction, 10U);' },
+      hal_air: { tag: 'HAL (Airbag)', title: 'STM32F103 Hardware — Airbag', desc: 'bxCAN PB8/PB9, I2C2 MPU6050, TIM2 Buzzer.', file: 'Airbag/Core/Src/main.c', code: 'EcuM_Init(&EcuM_Config_Airbag); Rte_Init(); SchM_AddTask(App_Airbag_MainFunction, 15U);' },
+      esp32_ota: { tag: 'ESP32 Bridge', title: 'ESP32 Wi-Fi Web OTA → CAN', desc: 'Phát Wi-Fi AP (192.168.4.1), nhận .bin từ trình duyệt, tính CRC32 và nạp qua CAN 0x402/0x400/0x401/0x403.', file: 'tools/esp32_can_ota/src/main.cpp', code: 'can_send(0x402, {node_id, 0x5A});' }
+    };
+
+    const SCENARIOS = {
+      drive: [
+        { els: ['eps-hal', 'eps-cdd'], inspect: 'cdd_eps', bus: 'Đọc ADC DMA trên EPS (PA0 Ga, PA2 Vô lăng)', msg: 'Bước 1/6: ADC1 DMA đọc ga & vô lăng qua Adc.c.' },
+        { els: ['eps-app', 'eps-rte'], inspect: 'eps_app', bus: 'EPS xử lý EMA + Slew Rate & gọi Rte_Write_AbsCtrl()', msg: 'Bước 2/6: App_Eps.c gọi Rte_Eps đóng gói payload 4 byte.' },
+        { els: ['eps-bsw', 'eps-mcal'], inspect: 'bsw', bus: 'Com_SendPdu kiểm tra DLC=4, gắn SeqCounter → Can_Drv', msg: 'Bước 3/6: Com.c phát CAN ID 0x100 (DLC=5) qua CanIf → Can_Drv.' },
+        { els: ['can-bus-bar'], inspect: 'mcal', bus: 'TX CAN ID 0x100 [ADC_L, ADC_H, Brake=0%, Dir=0, Seq]', msg: 'Bước 4/6: Frame 0x100 truyền trên bus CAN 500 kbps tới ABS.' },
+        { els: ['abs-mcal', 'abs-bsw', 'abs-rte'], inspect: 'rte_abs', bus: 'ISR push SPSC Queue → CanIf_MainFunction → Rte_Abs', msg: 'Bước 5/6: CanIf rút queue trong Main Loop → Com → Rte_Abs cập nhật an toàn.' },
+        { els: ['abs-app', 'abs-cdd', 'abs-hal'], inspect: 'abs_app', bus: 'ABS băm xung PWM quay 2 động cơ bánh xe', msg: 'Bước 6/6: App_Abs.c đọc snapshot từ RTE và băm xung TIM3.' }
+      ],
+      brake: [
+        { els: ['eps-hal', 'eps-mcal', 'eps-rte', 'eps-app'], inspect: 'rte_eps', bus: 'Dio_ReadChannel(PA4) = LOW → Brake = 100%', msg: 'Bước 1/4: Rte_Eps đọc công tắc phanh qua MCAL Dio.c.' },
+        { els: ['eps-bsw', 'can-bus-bar'], inspect: 'bsw', bus: 'TX CAN ID 0x100 [0x00, 0x00, Brake=100%, 0x00, Seq]', msg: 'Bước 2/4: Gửi lệnh phanh 100% qua bus CAN.' },
+        { els: ['abs-mcal', 'abs-bsw', 'abs-rte', 'abs-app'], inspect: 'abs_app', bus: 'ABS kiểm tra tốc độ Encoder > 10 cm/s', msg: 'Bước 3/4: App_Abs.c thấy brake > 30% và tốc độ > 10 cm/s → kích hoạt ABS Stutter.' },
+        { els: ['abs-cdd', 'abs-hal'], inspect: 'cdd_abs', bus: 'Nhấp nhả PWM phanh chu kỳ 100ms chống bó cứng', msg: 'Bước 4/4: Pwm.c nhấp nhả 50% chu kỳ 100ms trên cầu H.' }
+      ],
+      crash: [
+        { els: ['air-hal', 'air-cdd'], inspect: 'cdd_air', bus: 'Mpu6050_ReadAccel() đọc 6 byte I2C trong 1 giao dịch', msg: 'Bước 1/4: Driver Mpu6050 đọc đồng bộ 3 trục Ax, Ay, Az.' },
+        { els: ['air-app', 'air-rte'], inspect: 'airbag_app', bus: 'Vector > 1.5g → Buzzer 5s & Rte_Write_AirbagStatus(1)', msg: 'Bước 2/4: App_Airbag.c phát hiện va chạm > 1.5g và gọi Rte_Airbag.' },
+        { els: ['air-bsw', 'air-mcal', 'can-bus-bar'], inspect: 'bsw', bus: 'BROADCAST CAN ID 0x010 [Deploy=1, Seq] mỗi 100ms', msg: 'Bước 3/4: Com.c phát cảnh báo va chạm 0x010 lên bus CAN.' },
+        { els: ['eps-bsw', 'eps-rte', 'eps-app', 'abs-bsw', 'abs-rte', 'abs-app'], inspect: 'rte_abs', bus: 'Cả EPS & ABS nhận EmergencyState=1 → Cắt ga & Phanh 100%!', msg: 'Bước 4/4: CanIf_MainFunction trên EPS & ABS cập nhật EmergencyState = 1 → dừng khẩn cấp!' }
+      ],
+      ota: [
+        { els: ['blk-esp32', 'can-bus-bar'], inspect: 'esp32_ota', bus: 'ESP32 Web UI nhận .bin & gửi 0x402 [Node=2, 0x5A]', msg: 'Bước 1/4: ESP32 gửi lệnh reset 0x402 cho Node 2 (ABS).' },
+        { els: ['abs-mcal', 'abs-bsw', 'abs-hal'], inspect: 'bsw', bus: 'Com_RxIndication nhận 0x402 khớp node_id=2 → Reset', msg: 'Bước 2/4: ABS tự gọi NVIC_SystemReset() vào Bootloader (0x08000000).' },
+        { els: ['can-bus-bar', 'abs-hal'], inspect: 'esp32_ota', bus: '0x400 [Size, Node=2, CRC32] ↔ 0x403 [Node=2, READY]', msg: 'Bước 3/4: Bootloader ABS xóa 46 trang Flash và gửi ACK READY (0x403).' },
+        { els: ['blk-esp32', 'can-bus-bar', 'abs-hal'], inspect: 'esp32_ota', bus: 'Stream 0x401 + ACK 0x403 → CRC32 Match → Boot App!', msg: 'Bước 4/4: ESP32 stream từng 8 byte có ACK; Bootloader verify CRC32 và boot App mới.' }
+      ]
+    };
+
+    const ALL_ELEMS = [
+      'eps-app','eps-rte','eps-bsw','eps-mcal','eps-cdd','eps-hal',
+      'abs-app','abs-rte','abs-bsw','abs-mcal','abs-cdd','abs-hal',
+      'air-app','air-rte','air-bsw','air-mcal','air-cdd','air-hal',
+      'blk-esp32'
+    ];
+    let simTimer = null;
+
+    function showInspector(key) {
+      const d = INSPECT_DATA[key];
+      if (!d) return;
+      document.getElementById('insp-tag').textContent = d.tag;
+      document.getElementById('insp-title').textContent = d.title;
+      document.getElementById('insp-desc').textContent = d.desc;
+      document.getElementById('insp-file').textContent = d.file;
+      document.getElementById('insp-code').textContent = d.code;
+    }
+
+    function resetSim() {
+      if (simTimer) { clearInterval(simTimer); simTimer = null; }
+      ALL_ELEMS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('blk-active', 'blk-dim');
+      });
+      document.getElementById('can-bus-bar').classList.remove('bus-active');
+      document.getElementById('bus-frame-label').textContent = 'Idle — Sẵn sàng truyền thông liên ECU';
+      document.getElementById('sim-progress').classList.add('hidden');
+      document.querySelectorAll('.scen-btn').forEach(b => b.classList.remove('bg-[var(--secondary)]'));
+    }
+
+    function startScenario(key) {
+      resetSim();
+      const steps = SCENARIOS[key];
+      if (!steps) return;
+      document.getElementById('btn-' + key).classList.add('bg-[var(--secondary)]');
+      document.getElementById('sim-progress').classList.remove('hidden');
+
+      let i = 0;
+      function render() {
+        const s = steps[i];
+        ALL_ELEMS.forEach(id => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          if (s.els.includes(id)) {
+            el.classList.add('blk-active');
+            el.classList.remove('blk-dim');
+          } else {
+            el.classList.remove('blk-active');
+            el.classList.add('blk-dim');
+          }
+        });
+        const busEl = document.getElementById('can-bus-bar');
+        if (s.els.includes('can-bus-bar')) busEl.classList.add('bus-active');
+        else busEl.classList.remove('bus-active');
+
+        document.getElementById('bus-frame-label').textContent = s.bus;
+        document.getElementById('sim-step-num').textContent = `STEP ${i + 1}/${steps.length}`;
+        document.getElementById('sim-step-msg').textContent = s.msg;
+        showInspector(s.inspect);
+        i = (i + 1) % steps.length;
+      }
+
+      render();
+      simTimer = setInterval(render, 2000);
+    }
+
+    function switchTab(id) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById('panel-' + id).classList.remove('hidden');
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.remove('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+        b.classList.add('border', 'border-[var(--border)]', 'text-[var(--muted-foreground)]');
+      });
+      const active = document.getElementById('tab-' + id);
+      active.classList.remove('border', 'border-[var(--border)]', 'text-[var(--muted-foreground)]');
+      active.classList.add('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+    }
+  </script>
+</body>
+</html>

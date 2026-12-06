@@ -28,9 +28,3 @@ Thumbs.db
 # Other temp files
 temp.js
 temp2.txt
-
-# Local documentation (excluded from remote)
-docs/
-
-# Host test build artifacts
-tests/build/
