@@ -1,6 +1,6 @@
 param (
     [Parameter(Mandatory = $true)]
-    [ValidateSet("EPS", "ABS", "ADAS")]
+    [ValidateSet("EPS", "ABS", "Airbag")]
     [string]$Node,
 
     [string]$Port = "",

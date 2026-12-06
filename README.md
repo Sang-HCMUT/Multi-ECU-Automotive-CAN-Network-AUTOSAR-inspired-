@@ -1,6 +1,6 @@
 # STM32 Multi-ECU CAN Bus Firmware (Bare-Metal / HAL)
 
-Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **ADAS**) communicating over a **500 kbps CAN 2.0A Bus**, focused on low-level embedded peripheral programming (`bxCAN`, `ADC + DMA`, `EXTI`, `PWM`, `I2C`, `USART`) and real-time fail-safe control.
+Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **Airbag**) communicating over a **500 kbps CAN 2.0A Bus**, focused on low-level embedded peripheral programming (`bxCAN`, `ADC + DMA`, `EXTI`, `PWM`, `I2C`, `USART`) and real-time fail-safe control.
 
 ## Architecture
 
@@ -8,7 +8,7 @@ Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **ADAS**) co
 graph LR
     EPS["EPS ECU (0x100)<br/>ADC DMA + Servo PWM"] -->|"0x100: Throttle, Brake, Steer"| CAN(("CAN Bus 500 kbps"))
     ABS["ABS ECU (0x102)<br/>EXTI Encoders + 4x PWM"] -->|"0x102: RPM, ABS Flag"| CAN
-    ADAS["ADAS ECU (0x200)<br/>I2C MPU6050 + Buzzer"] -->|"0x200: Crash Flag"| CAN
+    ADAS["Airbag ECU (0x200)<br/>I2C MPU6050 + Buzzer"] -->|"0x200: Crash Flag"| CAN
     CAN -->|"0x200"| EPS
     CAN -->|"0x100, 0x200"| ABS
     CAN -->|"0x100, 0x102"| ADAS
@@ -16,7 +16,7 @@ graph LR
 
 - **EPS (`EPS/`)**: Reads steering & brake potentiometers via `ADC1 + DMA`, smooths servo steering (`TIM3_CH1`) using EMA filtering, hysteresis deadband, and slew-rate limiting, enters idle sleep after 3 s of inactivity, and transmits `0x100` (50 ms active / 500 ms idle).
 - **ABS (`ABS/`)**: Counts wheel encoder pulses via `EXTI` (`PA4`, `PA5`), drives 4-channel H-bridge PWM (`TIM3`) with soft-start ramping, performs 10 Hz ABS stutter braking (`brake > 30%`, `RPM < 100`), and transmits `0x102` (50 ms).
-- **ADAS (`ADAS/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g`), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x200[1]` every 100 ms, and outputs telemetry over `USART1` (115200 bps).
+- **Airbag (`Airbag/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g`), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x200[1]` every 100 ms, and outputs telemetry over `USART1` (115200 bps).
 
 ## CAN Bus Matrix (500 kbps, Standard ID)
 
@@ -24,13 +24,13 @@ graph LR
 | :--- | :--- | :--- | :--- |
 | `0x100` | EPS | 50 ms / 500 ms | `[0]`: throttle %, `[1]`: brake %, `[2]`: steering (0–255) |
 | `0x102` | ABS | 50 ms | `[0–1]`: average RPM (big-endian), `[2]`: `abs_active` |
-| `0x200` | ADAS | Boot / 100 ms (crash) | `[0]`: `0` = safe, `1` = crash emergency stop |
+| `0x200` | Airbag | Boot / 100 ms (crash) | `[0]`: `0` = safe, `1` = crash emergency stop |
 
 ## Build & Flash (USB-UART TTL)
 
 ### Build (CMake + Ninja + `arm-none-eabi-gcc`)
 ```powershell
-cd ADAS   # or EPS / ABS
+cd Airbag   # or EPS / ABS
 cmake --preset Debug
 cmake --build --preset Debug
 ```
@@ -39,7 +39,7 @@ cmake --build --preset Debug
 1. Wire `USB-UART TX -> PA10`, `USB-UART RX -> PA9`, `GND -> GND`.
 2. Set `BOOT0 = 1`, `BOOT1 = 0`, press **RESET**, then run:
 ```powershell
-.\flash_uart.ps1 -Node ADAS -Port COM4
+.\flash_uart.ps1 -Node Airbag -Port COM4
 .\flash_uart.ps1 -Node EPS -Port COM4
 .\flash_uart.ps1 -Node ABS -Port COM4
 ```

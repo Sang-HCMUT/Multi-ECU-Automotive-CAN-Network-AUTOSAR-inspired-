@@ -227,7 +227,7 @@ int main(void)
       uint8_t can_rec = (hcan.Instance->ESR >> 24) & 0xFFU;
       uint8_t can_state = HAL_CAN_GetState(&hcan);
 
-      printf("[ADAS] A=(%.2f,%.2f,%.2f)g | Ga=%u%% Phanh=%u%% RPM=%lu Crash=%u | TEC=%u REC=%u ST=%u\r\n",
+      printf("[Airbag] A=(%.2f,%.2f,%.2f)g | Ga=%u%% Phanh=%u%% RPM=%lu Crash=%u | TEC=%u REC=%u ST=%u\r\n",
              Ax, Ay, Az, ext_throttle, ext_brake, ext_rpm, is_crashed, can_tec, can_rec, can_state);
     }
 
