@@ -1,29 +1,46 @@
-# Automotive ECU System (STM32) & Dashboard
+# STM32 Multi-ECU CAN Bus Firmware (Bare-Metal / HAL)
 
-This repository contains the complete source code for an automotive ECU simulation system using STM32 microcontrollers, communicating via CAN bus, along with a Dashboard interface for monitoring and control.
+Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **ADAS**) communicating over a **500 kbps CAN 2.0A Bus**, focused on low-level embedded peripheral programming (`bxCAN`, `ADC + DMA`, `EXTI`, `PWM`, `I2C`, `USART`) and real-time fail-safe control.
 
-## Directory Structure
+## Architecture
 
-- `ABS/`: Firmware source code for the Anti-lock Braking System.
-- `ADAS/`: Firmware source code for Advanced Driver Assistance Systems.
-- `EPS/`: Firmware source code for Electronic Power Steering.
-- `dashboard/`: Dashboard application used to display parameters and control the system.
-- `common/`: Shared libraries and common code for the ECUs.
-## How to Use
+```mermaid
+graph LR
+    EPS["EPS ECU (0x100)<br/>ADC DMA + Servo PWM"] -->|"0x100: Throttle, Brake, Steer"| CAN(("CAN Bus 500 kbps"))
+    ABS["ABS ECU (0x102)<br/>EXTI Encoders + 4x PWM"] -->|"0x102: RPM, ABS Flag"| CAN
+    ADAS["ADAS ECU (0x200)<br/>I2C MPU6050 + Buzzer"] -->|"0x200: Crash Flag"| CAN
+    CAN -->|"0x200"| EPS
+    CAN -->|"0x100, 0x200"| ABS
+    CAN -->|"0x100, 0x102"| ADAS
+```
 
-### 1. Flashing Firmware to ECUs (STM32)
-- **Prerequisites**: STM32CubeIDE (or Keil C/VS Code depending on project configuration) and an ST-Link/J-Link programmer.
-- **Steps**:
-  1. Open STM32CubeIDE.
-  2. Select `File > Open Projects from File System...` and point to the respective ECU directory (e.g., `ABS`, `ADAS`, or `EPS`).
-  3. Build the project (click the hammer icon or `Project > Build All`).
-  4. Connect the STM32 board to your computer via the ST-Link programmer.
-  5. Click the Run/Debug button to flash the program onto the microcontroller.
-  6. Repeat this process for the remaining ECU nodes.
+- **EPS (`EPS/`)**: Reads steering & brake potentiometers via `ADC1 + DMA`, smooths servo steering (`TIM3_CH1`) using EMA filtering, hysteresis deadband, and slew-rate limiting, enters idle sleep after 3 s of inactivity, and transmits `0x100` (50 ms active / 500 ms idle).
+- **ABS (`ABS/`)**: Counts wheel encoder pulses via `EXTI` (`PA4`, `PA5`), drives 4-channel H-bridge PWM (`TIM3`) with soft-start ramping, performs 10 Hz ABS stutter braking (`brake > 30%`, `RPM < 100`), and transmits `0x102` (50 ms).
+- **ADAS (`ADAS/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g`), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x200[1]` every 100 ms, and outputs telemetry over `USART1` (115200 bps).
 
-### 2. Running the Dashboard
-1. Open a terminal (Command Prompt / PowerShell) and navigate to the `dashboard/` directory.
-2. Depending on the technology used for the Dashboard:
-   - If it's a **Node.js/React/Vue** project: run `npm install` to install dependencies, then run `npm start` or `npm run dev`.
-   - If it's a **Python** project: set up the environment and run `pip install -r requirements.txt`, then execute the main file (e.g., `python main.py`).
-3. Ensure the hardware signal converter (CAN to USB or UART to USB) is connected to your computer and the correct COM port is selected on the interface so the Dashboard can send and receive data from the CAN network.
+## CAN Bus Matrix (500 kbps, Standard ID)
+
+| CAN ID | Producer | Period | Payload |
+| :--- | :--- | :--- | :--- |
+| `0x100` | EPS | 50 ms / 500 ms | `[0]`: throttle %, `[1]`: brake %, `[2]`: steering (0–255) |
+| `0x102` | ABS | 50 ms | `[0–1]`: average RPM (big-endian), `[2]`: `abs_active` |
+| `0x200` | ADAS | Boot / 100 ms (crash) | `[0]`: `0` = safe, `1` = crash emergency stop |
+
+## Build & Flash (USB-UART TTL)
+
+### Build (CMake + Ninja + `arm-none-eabi-gcc`)
+```powershell
+cd ADAS   # or EPS / ABS
+cmake --preset Debug
+cmake --build --preset Debug
+```
+
+### Flash to `0x08000000` via USB-UART TTL
+1. Wire `USB-UART TX -> PA10`, `USB-UART RX -> PA9`, `GND -> GND`.
+2. Set `BOOT0 = 1`, `BOOT1 = 0`, press **RESET**, then run:
+```powershell
+.\flash_uart.ps1 -Node ADAS -Port COM4
+.\flash_uart.ps1 -Node EPS -Port COM4
+.\flash_uart.ps1 -Node ABS -Port COM4
+```
+3. Set `BOOT0 = 0` and press **RESET** to run.

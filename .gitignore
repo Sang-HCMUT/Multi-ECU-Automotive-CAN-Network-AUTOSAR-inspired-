@@ -25,6 +25,9 @@ env/
 .DS_Store
 Thumbs.db
 
+# Local docs
+docs/
+
 # Other temp files
 temp.js
 temp2.txt
