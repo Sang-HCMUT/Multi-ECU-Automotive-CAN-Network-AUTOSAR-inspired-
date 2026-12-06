@@ -77,7 +77,7 @@ if ([string]::IsNullOrWhiteSpace($Port)) {
         Write-Host "Tu dong chon cong COM duy nhat: $Port" -ForegroundColor Cyan
     } else {
         Write-Host "Cac cong COM tim thay:" -ForegroundColor Cyan
-        for ($i = 0; $i < $availablePorts.Count; $i++) {
+        for ($i = 0; $i -lt $availablePorts.Count; $i++) {
             Write-Host "  [$i] $($availablePorts[$i])"
         }
         $choice = Read-Host "Nhap so thu tu cong COM (mac dinh 0)"
