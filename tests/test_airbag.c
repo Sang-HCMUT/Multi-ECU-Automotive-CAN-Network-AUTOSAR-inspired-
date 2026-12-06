@@ -5,7 +5,7 @@
 extern void Airbag_Step(void);
 extern void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h);
 
-extern volatile uint8_t is_crashed;
+extern uint8_t is_crashed;
 extern volatile uint8_t ext_throttle;
 extern volatile uint8_t ext_brake;
 extern volatile uint32_t ext_rpm;

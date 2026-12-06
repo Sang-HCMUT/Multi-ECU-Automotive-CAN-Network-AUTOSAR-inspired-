@@ -5,7 +5,7 @@
 extern void EPS_Step(void);
 extern void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h);
 
-extern volatile uint16_t adc_values[2];
+extern uint16_t adc_values[3];
 extern volatile uint8_t eps_emergency_stop;
 extern uint8_t is_idle_mode;
 extern uint32_t last_active_time;

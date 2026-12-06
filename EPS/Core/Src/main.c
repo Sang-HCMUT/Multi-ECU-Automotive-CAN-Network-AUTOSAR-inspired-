@@ -51,7 +51,7 @@
 uint16_t adc_values[3]; // Đọc giá trị ADC từ 3 kênh
 
 CAN_TxHeaderTypeDef TxHeader; // Header cho bản tin CAN truyền
-uint8_t TxData[2]; // Dữ liệu truyền (Ga, Phanh)
+uint8_t TxData[8]; // Dữ liệu truyền (Ga, Phanh, Vô lăng)
 uint32_t TxMailbox; // Mailbox cho bản tin CAN truyền
 
 uint32_t last_can_tx_time = 0; // Thời gian truyền CAN trước
