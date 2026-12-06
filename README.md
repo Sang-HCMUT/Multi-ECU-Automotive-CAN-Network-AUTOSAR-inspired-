@@ -26,7 +26,7 @@ graph LR
 | `0x102` | ABS | 50 ms | `[0–1]`: average RPM (big-endian), `[2]`: `abs_active` |
 | `0x200` | Airbag | Boot / 100 ms (crash) | `[0]`: `0` = safe, `1` = crash emergency stop |
 
-## Build & Flash (USB-UART TTL)
+## Build & Flash (Python + USB-UART TTL)
 
 ### Build (CMake + Ninja + `arm-none-eabi-gcc`)
 ```powershell
@@ -35,12 +35,15 @@ cmake --preset Debug
 cmake --build --preset Debug
 ```
 
-### Flash to `0x08000000` via USB-UART TTL
+### Flash & Monitor via Python (`flash_uart.py`)
 1. Wire `USB-UART TX -> PA10`, `USB-UART RX -> PA9`, `GND -> GND`.
-2. Set `BOOT0 = 1`, `BOOT1 = 0`, press **RESET**, then run:
+2. Set `BOOT0 = 1`, `BOOT1 = 0`, press **RESET**, then flash with `flash_uart.py` (`pyserial` + `STM32_Programmer_CLI`):
 ```powershell
-.\flash_uart.ps1 -Node Airbag -Port COM4
-.\flash_uart.ps1 -Node EPS -Port COM4
-.\flash_uart.ps1 -Node ABS -Port COM4
+python flash_uart.py --node Airbag --port COM4
+python flash_uart.py --node EPS --port COM4
+python flash_uart.py --node ABS --port COM4
 ```
-3. Set `BOOT0 = 0` and press **RESET** to run.
+3. Set `BOOT0 = 0` and press **RESET** to run, or monitor real-time `USART1` telemetry (`115200` bps):
+```powershell
+python flash_uart.py --port COM4 --monitor-only
+```
