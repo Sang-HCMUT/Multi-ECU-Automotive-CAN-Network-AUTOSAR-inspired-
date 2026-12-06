@@ -75,7 +75,95 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static uint32_t abs_last_tick = 0;
+static uint32_t abs_last_ctrl_tick = 0;
+static float abs_current_duty = 0.0f;
 
+void ABS_Step(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    if (log_emergency_pending) {
+        log_emergency_pending = 0;
+        printf("[EMERGENCY] Crash detected by ADAS: Motor cut!\r\n");
+    }
+    if (log_recovery_pending) {
+        log_recovery_pending = 0;
+        printf("[RECOVERY] Safe status from ADAS: Resuming.\r\n");
+    }
+
+    if (now - last_log_tick >= 500U) {
+        printf("RPM_L: %lu | RPM_R: %lu | Throttle: %u | Brake: %u | ABS: %u | Emergency: %u\r\n", 
+               current_rpm_left, current_rpm_right, throttle_percent, brake_percent, abs_active, flag_emergency);
+        last_log_tick = now;
+    }
+
+    uint32_t dt_ms = now - abs_last_tick;
+    if (dt_ms >= 50U) {
+        __disable_irq();
+        uint32_t pulses_l = pulse_count_left;
+        uint32_t pulses_r = pulse_count_right;
+        pulse_count_left = 0;
+        pulse_count_right = 0;
+        __enable_irq();
+
+        current_rpm_left = (pulses_l * 3000U) / dt_ms;
+        current_rpm_right = (pulses_r * 3000U) / dt_ms;
+        abs_last_tick = now;
+
+        uint32_t current_rpm_avg = (current_rpm_left + current_rpm_right) / 2U;
+        txData[0] = (uint8_t)((current_rpm_avg >> 8) & 0xFFU);
+        txData[1] = (uint8_t)(current_rpm_avg & 0xFFU);
+        txData[2] = abs_active;
+        if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0U) {
+            HAL_CAN_AddTxMessage(&hcan, &txHeader, txData, &txMailbox);
+        }
+    }
+
+    if (now - abs_last_ctrl_tick >= 10U) {
+        abs_last_ctrl_tick = now;
+        uint8_t can_timeout = (last_eps_rx_tick == 0U || (now - last_eps_rx_tick > 1200U)) ? 1U : 0U;
+
+        if (flag_emergency == 1U || can_timeout) {
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+            abs_current_duty = 0.0f;
+            abs_active = 0;
+        } else if (brake_percent > 30U) {
+            uint32_t pwm_brake_left = (30U * 65535U) / 100U;
+            uint32_t pwm_brake_right = (30U * 65535U) / 100U;
+
+            if ((now % 100U) < 50U) {
+                if (current_rpm_left < 100U) pwm_brake_left = 0;
+                if (current_rpm_right < 100U) pwm_brake_right = 0;
+            }
+
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, pwm_brake_left);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pwm_brake_right);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+            abs_current_duty = 0.0f;
+            abs_active = 1;
+        } else {
+            uint32_t target_duty = (throttle_percent * 65535U) / 100U;
+            if (brake_percent > 0U) {
+                target_duty = 0;
+            }
+
+            abs_current_duty += ((float)target_duty - abs_current_duty) * 0.02f;
+            uint32_t duty = (uint32_t)abs_current_duty;
+            if (duty > 65535U) duty = 65535U;
+
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, duty);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, duty);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+            abs_active = 0;
+        }
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -144,93 +232,11 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t last_tick = HAL_GetTick();
-  uint32_t last_ctrl_tick = HAL_GetTick();
-  static float current_duty = 0.0f;
+  abs_last_tick = HAL_GetTick();
+  abs_last_ctrl_tick = HAL_GetTick();
   while (1)
   {
-    uint32_t now = HAL_GetTick();
-
-    if (log_emergency_pending) {
-        log_emergency_pending = 0;
-        printf("[EMERGENCY] Crash detected by ADAS: Motor cut!\r\n");
-    }
-    if (log_recovery_pending) {
-        log_recovery_pending = 0;
-        printf("[RECOVERY] Safe status from ADAS: Resuming.\r\n");
-    }
-
-    if (now - last_log_tick >= 500U) {
-        printf("RPM_L: %lu | RPM_R: %lu | Throttle: %u | Brake: %u | ABS: %u | Emergency: %u\r\n", 
-               current_rpm_left, current_rpm_right, throttle_percent, brake_percent, abs_active, flag_emergency);
-        last_log_tick = now;
-    }
-
-    uint32_t dt_ms = now - last_tick;
-    if (dt_ms >= 50U) {
-        __disable_irq();
-        uint32_t pulses_l = pulse_count_left;
-        uint32_t pulses_r = pulse_count_right;
-        pulse_count_left = 0;
-        pulse_count_right = 0;
-        __enable_irq();
-
-        current_rpm_left = (pulses_l * 3000U) / dt_ms;
-        current_rpm_right = (pulses_r * 3000U) / dt_ms;
-        last_tick = now;
-
-        uint32_t current_rpm_avg = (current_rpm_left + current_rpm_right) / 2U;
-        txData[0] = (uint8_t)((current_rpm_avg >> 8) & 0xFFU);
-        txData[1] = (uint8_t)(current_rpm_avg & 0xFFU);
-        txData[2] = abs_active;
-        if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0U) {
-            HAL_CAN_AddTxMessage(&hcan, &txHeader, txData, &txMailbox);
-        }
-    }
-
-    if (now - last_ctrl_tick >= 10U) {
-        last_ctrl_tick = now;
-        uint8_t can_timeout = (last_eps_rx_tick == 0U || (now - last_eps_rx_tick > 1200U)) ? 1U : 0U;
-
-        if (flag_emergency == 1U || can_timeout) {
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
-            current_duty = 0.0f;
-            abs_active = 0;
-        } else if (brake_percent > 30U) {
-            uint32_t pwm_brake_left = (30U * 65535U) / 100U;
-            uint32_t pwm_brake_right = (30U * 65535U) / 100U;
-
-            if ((now % 100U) < 50U) {
-                if (current_rpm_left < 100U) pwm_brake_left = 0;
-                if (current_rpm_right < 100U) pwm_brake_right = 0;
-            }
-
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, pwm_brake_left);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pwm_brake_right);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
-            current_duty = 0.0f;
-            abs_active = 1;
-        } else {
-            uint32_t target_duty = (throttle_percent * 65535U) / 100U;
-            if (brake_percent > 0U) {
-                target_duty = 0;
-            }
-
-            current_duty += ((float)target_duty - current_duty) * 0.02f;
-            uint32_t duty = (uint32_t)current_duty;
-            if (duty > 65535U) duty = 65535U;
-
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, duty);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, duty);
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
-            abs_active = 0;
-        }
-    }
+    ABS_Step();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

@@ -79,6 +79,122 @@ long map(long x, long in_min, long in_max, long out_min, long out_max)
 {
   return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min; 
 } 
+
+void EPS_Step(void)
+{
+    uint8_t activity_detected = 0;
+    for (int i = 0; i < 2; i++) {
+        int diff = (int)adc_values[i] - (int)last_adc_values[i];
+        if (diff > ADC_NOISE_THRESHOLD || diff < -ADC_NOISE_THRESHOLD) {
+            activity_detected = 1;
+            last_adc_values[i] = adc_values[i];
+        }
+    }
+
+    if (activity_detected) {
+        last_active_time = HAL_GetTick();
+        if (is_idle_mode && !eps_emergency_stop) {
+            is_idle_mode = 0;
+            HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
+            printf("WAKE UP - Exit Idle Mode\r\n");
+        }
+    } else {
+        if (!is_idle_mode && (HAL_GetTick() - last_active_time > IDLE_TIMEOUT_MS)) {
+            is_idle_mode = 1;
+            HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);
+            printf("ENTER SLEEP MODE - Servo PWM Stopped\r\n");
+        }
+    }
+
+    static uint32_t last_eps_update = 0;
+    if (!is_idle_mode && !eps_emergency_stop && (HAL_GetTick() - last_eps_update >= 20)) {
+        last_eps_update = HAL_GetTick();
+
+        static float smoothed_adc = 2048.0f;
+        smoothed_adc = (0.15f * adc_values[0]) + (0.85f * smoothed_adc);
+
+        uint32_t target_duty = (uint32_t)map((uint16_t)smoothed_adc, 0, 4095, 1000, 2000);
+        static uint32_t last_duty = 1500;
+        int32_t diff = (int32_t)target_duty - (int32_t)last_duty;
+
+        if (diff > 5 || diff < -5) {
+            if (diff > 30) {
+                last_duty += 30;
+            } else if (diff < -30) {
+                last_duty -= 30;
+            } else {
+                last_duty = target_duty;
+            }
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, last_duty);
+        }
+    }
+
+    uint32_t tx_interval = is_idle_mode ? 500 : 50;
+    if (HAL_GetTick() - last_can_tx_time >= tx_interval)
+    {
+      last_can_tx_time = HAL_GetTick();
+
+      uint32_t current_time = (HAL_GetTick() - racing_start_offset) % 30000;
+      uint8_t throttle_percent = 0;
+
+      if (current_time < 5000) {
+          throttle_percent = (current_time * 100) / 5000;
+      } else if (current_time < 5500) {
+          throttle_percent = 40;
+      } else if (current_time < 12000) {
+          uint32_t val = 40 + ((current_time - 5500) * 60) / 6500;
+          throttle_percent = val > 100 ? 100 : val;
+      } else if (current_time < 12500) {
+          throttle_percent = 60;
+      } else if (current_time < 20000) {
+          uint32_t val = 60 + ((current_time - 12500) * 40) / 7500;
+          throttle_percent = val > 100 ? 100 : val;
+      } else if (current_time < 20500) {
+          throttle_percent = 80;
+      } else if (current_time < 26000) {
+          uint32_t val = 80 + ((current_time - 20500) * 20) / 5500;
+          throttle_percent = val > 100 ? 100 : val;
+      } else {
+          uint32_t t = current_time - 26000;
+          if (t < 400) {
+              throttle_percent = 100 - (t * 80) / 400;
+          } else if (t < 800) {
+              throttle_percent = 70 - ((t - 400) * 55) / 400;
+          } else if (t < 1100) {
+              throttle_percent = 40 - ((t - 800) * 30) / 300;
+          } else {
+              uint8_t rumble = (t % 150 < 50) ? 14 : ((t % 100 < 30) ? 8 : 11);
+              throttle_percent = rumble;
+          }
+      }
+
+      uint16_t throttle_adc = (throttle_percent * 4095) / 100;
+      uint16_t brake_adc = adc_values[1];
+      uint8_t brake_percent = (uint8_t)map(brake_adc, 0, 4095, 0, 100);
+      uint8_t steering_can = (uint8_t)map(adc_values[0], 0, 4095, 0, 255);
+
+      if (eps_emergency_stop) {
+          throttle_percent = 0;
+          brake_percent = 100;
+      }
+
+      TxData[0] = throttle_percent;
+      TxData[1] = brake_percent;
+      TxData[2] = steering_can;
+
+      static uint32_t last_log_time = 0;
+      if (!is_idle_mode && (HAL_GetTick() - last_log_time >= 500U)) {
+          last_log_time = HAL_GetTick();
+          printf("ADC: Volang=%u, Ga=%u, Phanh=%u | TX_CAN: Ga=%u%%, Phanh=%u%%, Volang_CAN=%u\r\n", 
+                 adc_values[0], throttle_adc, brake_adc, throttle_percent, brake_percent, steering_can);
+      }
+
+      if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0)
+      {
+        HAL_CAN_AddTxMessage(&hcan, &TxHeader, TxData, &TxMailbox);
+      }
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -157,164 +273,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
-    /* Check for ADC changes to determine activity (Check Vô lăng và Phanh) */
-    uint8_t activity_detected = 0; // Trạng thái hoạt động (0: Normal, 1: Activity)
-    for (int i = 0; i < 2; i++) {
-        int diff = (int)adc_values[i] - (int)last_adc_values[i]; // Tính toán sự khác biệt giữa giá trị ADC hiện tại và giá trị ADC trước đó
-        if (diff > ADC_NOISE_THRESHOLD || diff < -ADC_NOISE_THRESHOLD) { // Nếu sự khác biệt lớn hơn ngưỡng nhiễu, thì hoạt động đã xảy ra
-            activity_detected = 1; // Nếu sự khác biệt lớn hơn ngưỡng nhiễu, thì hoạt động đã xảy ra (1: Activity, 0: Normal)
-            last_adc_values[i] = adc_values[i]; // Cập nhật giá trị ADC trước đó
-        }
-    }
-
-    if (activity_detected) {
-        last_active_time = HAL_GetTick(); // Cập nhật thời gian hoạt động
-        if (is_idle_mode && !eps_emergency_stop) {
-            is_idle_mode = 0; // Chuyển sang trạng thái hoạt động
-            HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
-            printf("WAKE UP - Exit Idle Mode\r\n"); // Log thông báo chuyển sang trạng thái hoạt động     
-        }
-    } else { 
-        if (!is_idle_mode && (HAL_GetTick() - last_active_time > IDLE_TIMEOUT_MS)) { 
-            is_idle_mode = 1; // Chuyển sang trạng thái idle
-            HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1); // Ngắt nguồn Servo
-            printf("ENTER SLEEP MODE - Servo PWM Stopped\r\n"); // Log thông báo chuyển sang trạng thái idle     
-        }
-    }
-
-    /* 1. Xử lý EPS (Trợ lái cục bộ): Điều khiển Servo có làm mượt (EMA & Slew Rate) */
-    static uint32_t last_eps_update = 0; // Thời gian truyền CAN trước
-    if (!is_idle_mode && !eps_emergency_stop && (HAL_GetTick() - last_eps_update >= 20)) {
-        last_eps_update = HAL_GetTick(); // Cập nhật thời gian truyền CAN
-        
-        // a. Lọc nhiễu ADC bằng bộ lọc EMA (Exponential Moving Average)
-        // Trọng số 0.15 lọc sạch hoàn toàn nhiễu điện áp mà độ trễ siêu nhỏ (~100ms)
-        static float smoothed_adc = 2048.0f; // Giá trị ADC trung bình
-        smoothed_adc = (0.15f * adc_values[0]) + (0.85f * smoothed_adc);
-        
-        // b. Ánh xạ sang xung PWM (1000us -> 2000us)
-        uint32_t target_duty = (uint32_t)map((uint16_t)smoothed_adc, 0, 4095, 1000, 2000); // Ánh xạ giá trị ADC sang PWM (1000us -> 2000us)
-        
-        // c. Thuật toán Hysteresis kết hợp Slew Rate (Chống rung/rè tuyệt đối)
-        static uint32_t last_duty = 1500; // Giá trị PWM trước đó
-        int32_t diff = (int32_t)target_duty - (int32_t)last_duty; // Tính toán sự khác biệt giữa giá trị PWM hiện tại và giá trị PWM trước đó (1500us -> 2000us)    
-        
-        // Vùng mù 5us: Các dòng Servo giá rẻ (MG996R/SG90) cực kỳ nhạy cảm với nhiễu 1-2us.
-        // Chỉ cho phép Servo nhúc nhích nếu mục tiêu lệch quá 5us (~0.5 độ).
-        // Đảm bảo khi sếp buông tay, Servo sẽ KHOÁ CỨNG như tượng đá!
-        if (diff > 5 || diff < -5) {
-            
-            // Giới hạn tốc độ văng (Slew Rate Limit): Tối đa 30us mỗi 20ms.
-            // Ngăn chặn hiện tượng giật cục cơ khí (bẻ răng cưa) và sụt nguồn khi sếp vặn vô lăng quá bạo lực.
-            if (diff > 30) {  
-                last_duty += 30;
-            } else if (diff < -30) {
-                last_duty -= 30;
-            } else {
-                last_duty = target_duty;
-            }
-            
-            // CHỈ cập nhật thanh ghi PWM khi giá trị THỰC SỰ thay đổi
-            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, last_duty);
-        }
-    }
-
-    /* 2. Transmit CAN Bus: Gửi dữ liệu định kỳ (50ms khi active, 500ms khi idle) */ 
-    uint32_t tx_interval = is_idle_mode ? 500 : 50; // Thời gian truyền CAN (50ms khi active, 500ms khi idle)    
-    if (HAL_GetTick() - last_can_tx_time >= tx_interval)
-    {
-      last_can_tx_time = HAL_GetTick(); // Cập nhật thời gian truyền CAN
-
-      // -------------------------------------------------------------
-      // TÍNH NĂNG ADAS: RACING SIMULATION (Giả lập đua xe thể thao)
-      // Sinh tín hiệu Ga ngầu như tay đua: Tăng tốc gắt -> Chuyển số (tụt ga) -> Đạp lút ga
-      // -------------------------------------------------------------
-      uint32_t current_time = (HAL_GetTick() - racing_start_offset) % 30000; // Chu kỳ đua 30 giây
-      uint8_t throttle_percent = 0; // Tốc độ Ga (0-100%)
-      
-      if (current_time < 5000) {
-          // Số 1 (0-5s): Đạp lút ga từ 0 -> 100% cực gắt
-          throttle_percent = (current_time * 100) / 5000; // Tốc độ Ga (0-100%)
-      } else if (current_time < 5500) {
-          // Côn/Sang số 2 (5-5.5s): Tụt ga
-          throttle_percent = 40; // Tốc độ Ga (0-100%)
-      } else if (current_time < 12000) {
-          // Số 2 (5.5-12s): Kéo từ 40% -> 100%
-          uint32_t val = 40 + ((current_time - 5500) * 60) / 6500;
-          throttle_percent = val > 100 ? 100 : val; // Tốc độ Ga (0-100%)
-      } else if (current_time < 12500) {
-          // Côn/Sang số 3 (12-12.5s): Tụt ga
-          throttle_percent = 60; // Tốc độ Ga (0-100%)
-      } else if (current_time < 20000) {
-          // Số 3 (12.5-20s): Kéo từ 60% -> 100%
-          uint32_t val = 60 + ((current_time - 12500) * 40) / 7500;
-          throttle_percent = val > 100 ? 100 : val; // Tốc độ Ga (0-100%)
-      } else if (current_time < 20500) {
-          // Côn/Sang số 4 (20-20.5s): Tụt ga nhẹ
-          throttle_percent = 80; // Tốc độ Ga (0-100%)
-      } else if (current_time < 26000) {
-          // Số 4 (20.5-26s): Đạp lút cán giữ max tốc độ
-          uint32_t val = 80 + ((current_time - 20500) * 20) / 5500;
-          throttle_percent = val > 100 ? 100 : val; // Tốc độ Ga (0-100%)
-      } else {
-          // 4 GIÂY CUỐI CÙNG: MÔ PHỎNG QUÁN TÍNH ĐỘNG CƠ & CAM ĐỘ (LUMPY IDLE)
-          // Xóa bỏ các khối ga phẳng (square-wave) gây cảm giác giả tạo.
-          // Áp dụng độ dốc suy giảm (Decay) để mô phỏng động cơ mất tua tự nhiên.
-          
-          uint32_t t = current_time - 26000;
-          if (t < 400) {
-              // Nhịp 1: Nẹt rát lên đỉnh 100% rồi trôi tụt dần về 20%
-              throttle_percent = 100 - (t * 80) / 400; 
-          } else if (t < 800) {
-              // Nhịp 2: Nẹt bồi 70% rồi trôi tụt về 15%
-              throttle_percent = 70 - ((t - 400) * 55) / 400; 
-          } else if (t < 1100) {
-              // Nhịp 3: Nẹt nhẹ 40% rồi trôi về 10%
-              throttle_percent = 40 - ((t - 800) * 30) / 300; 
-          } else {
-              // Trạng thái Garanti (Idle): Mô phỏng động cơ thay Cam độ (xe đua).
-              // Tua máy không bao giờ đứng im mà dao động lụp bụp liên tục (8% - 14%).
-              uint8_t rumble = (t % 150 < 50) ? 14 : ((t % 100 < 30) ? 8 : 11);
-              throttle_percent = rumble; // Tốc độ Ga (0-100%)
-          }
-      }
-      
-      uint16_t throttle_adc = (throttle_percent * 4095) / 100; // Giả lập số ADC để in ra log (0-4095)      
-      // -------------------------------------------------------------
-
-
-      uint16_t brake_adc = adc_values[1];    // Kênh 1 lúc này là Phanh (PA2)
-      uint8_t brake_percent = (uint8_t)map(brake_adc, 0, 4095, 0, 100);
-      uint8_t steering_can = (uint8_t)map(adc_values[0], 0, 4095, 0, 255);
-
-      // -------------------------------------------------------------
-      // XỬ LÝ KHẨN CẤP (CRASH HANDLING) - SAFETY OVERRIDE
-      // Nếu ADAS báo tai nạn, mạch EPS phải lập tức khóa tín hiệu: Ngắt sạch Ga, Lút Cán Phanh.
-      // Điều này đảm bảo Dashboard và ABS nhận được tín hiệu chính xác tuyệt đối.
-      // -------------------------------------------------------------
-      if (eps_emergency_stop) {
-          throttle_percent = 0;
-          brake_percent = 100;
-      }
-
-      TxData[0] = throttle_percent;
-      TxData[1] = brake_percent;
-      TxData[2] = steering_can;
-
-      static uint32_t last_log_time = 0;
-      if (!is_idle_mode && (HAL_GetTick() - last_log_time >= 500U)) {
-          last_log_time = HAL_GetTick();
-          printf("ADC: Volang=%u, Ga=%u, Phanh=%u | TX_CAN: Ga=%u%%, Phanh=%u%%, Volang_CAN=%u\r\n", 
-                 adc_values[0], throttle_adc, brake_adc, throttle_percent, brake_percent, steering_can);
-      }
-
-      // Kiểm tra Mailbox trống và truyền bản tin
-      if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0)
-      {
-        HAL_CAN_AddTxMessage(&hcan, &TxHeader, TxData, &TxMailbox);
-      }
-    }
+    EPS_Step();
   }
   /* USER CODE END 3 */
 }

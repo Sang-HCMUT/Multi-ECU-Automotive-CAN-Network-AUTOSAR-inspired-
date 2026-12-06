@@ -140,79 +140,15 @@ void CAN_Filter_Config(void)
   
   HAL_CAN_ConfigFilter(&hcan, &canfilterconfig);
 }
-/* USER CODE END 0 */
+static uint32_t airbag_last_sample_tick = 0;
 
-/**
-  * @brief  The application entry point.
-  * @retval int
-  */
-int main(void)
+void Airbag_Step(void)
 {
-
-  /* USER CODE BEGIN 1 */
-
-  /* USER CODE END 1 */
-
-  /* MCU Configuration--------------------------------------------------------*/
-
-  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-  HAL_Init();
-
-  /* USER CODE BEGIN Init */
-
-  /* USER CODE END Init */
-
-  /* Configure the system clock */
-  SystemClock_Config();
-
-  /* USER CODE BEGIN SysInit */
-
-  /* USER CODE END SysInit */
-
-  /* Initialize all configured peripherals */
-  MX_GPIO_Init();
-  MX_CAN_Init();
-  MX_I2C2_Init();
-  MX_TIM2_Init();
-  MX_USART1_UART_Init();
-  /* USER CODE BEGIN 2 */
-  CAN_Filter_Config();
-  while (HAL_CAN_Start(&hcan) != HAL_OK)
-  {
-      HAL_Delay(10);
-  }
-  HAL_CAN_ActivateNotification(&hcan, CAN_IT_RX_FIFO0_MSG_PENDING);
-
-  TxHeader.StdId = 0x200;
-  TxHeader.ExtId = 0x01;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 1;
-  TxHeader.TransmitGlobalTime = DISABLE;
-  
-  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
-  TIM2->CCR1 = 65535; // Cấm còi kêu (Tránh lỗi tràn 16-bit của số 65536)
-  
-  MPU6050_Init();
-  
-  // Phát bản tin An Toàn ngay khi khởi động để mở khóa EPS và ABS nếu chúng bị kẹt ở lần Crash trước
-  uint8_t SafeData[1] = {0};
-  uint32_t SafeMailbox;
-  if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0) {
-      HAL_CAN_AddTxMessage(&hcan, &TxHeader, SafeData, &SafeMailbox);
-  }
-  /* USER CODE END 2 */
-
-  /* Infinite loop */
-  /* USER CODE BEGIN WHILE */
-  uint32_t last_sample_tick = HAL_GetTick();
-  while (1)
-  {
     uint32_t now = HAL_GetTick();
-    if (now - last_sample_tick < 15U) {
-      continue;
+    if (now - airbag_last_sample_tick < 15U) {
+      return;
     }
-    last_sample_tick = now;
+    airbag_last_sample_tick = now;
 
     MPU6050_Read_Accel();
 
@@ -280,6 +216,76 @@ int main(void)
         }
       }
     }
+}
+/* USER CODE END 0 */
+
+/**
+  * @brief  The application entry point.
+  * @retval int
+  */
+int main(void)
+{
+
+  /* USER CODE BEGIN 1 */
+
+  /* USER CODE END 1 */
+
+  /* MCU Configuration--------------------------------------------------------*/
+
+  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+  HAL_Init();
+
+  /* USER CODE BEGIN Init */
+
+  /* USER CODE END Init */
+
+  /* Configure the system clock */
+  SystemClock_Config();
+
+  /* USER CODE BEGIN SysInit */
+
+  /* USER CODE END SysInit */
+
+  /* Initialize all configured peripherals */
+  MX_GPIO_Init();
+  MX_CAN_Init();
+  MX_I2C2_Init();
+  MX_TIM2_Init();
+  MX_USART1_UART_Init();
+  /* USER CODE BEGIN 2 */
+  CAN_Filter_Config();
+  while (HAL_CAN_Start(&hcan) != HAL_OK)
+  {
+      HAL_Delay(10);
+  }
+  HAL_CAN_ActivateNotification(&hcan, CAN_IT_RX_FIFO0_MSG_PENDING);
+
+  TxHeader.StdId = 0x200;
+  TxHeader.ExtId = 0x01;
+  TxHeader.RTR = CAN_RTR_DATA;
+  TxHeader.IDE = CAN_ID_STD;
+  TxHeader.DLC = 1;
+  TxHeader.TransmitGlobalTime = DISABLE;
+  
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
+  TIM2->CCR1 = 65535; // Cấm còi kêu (Tránh lỗi tràn 16-bit của số 65536)
+  
+  MPU6050_Init();
+  
+  // Phát bản tin An Toàn ngay khi khởi động để mở khóa EPS và ABS nếu chúng bị kẹt ở lần Crash trước
+  uint8_t SafeData[1] = {0};
+  uint32_t SafeMailbox;
+  if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0) {
+      HAL_CAN_AddTxMessage(&hcan, &TxHeader, SafeData, &SafeMailbox);
+  }
+  /* USER CODE END 2 */
+
+  /* Infinite loop */
+  /* USER CODE BEGIN WHILE */
+  airbag_last_sample_tick = HAL_GetTick();
+  while (1)
+  {
+    Airbag_Step();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

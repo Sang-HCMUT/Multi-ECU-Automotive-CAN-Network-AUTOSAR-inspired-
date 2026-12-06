@@ -1,5 +1,7 @@
 # STM32 Multi-ECU CAN Bus Firmware (Bare-Metal / HAL)
 
+[![Host Unit Tests](https://github.com/Sang-HCMUT/stm32-multi-ecu-can-network/actions/workflows/ci.yml/badge.svg)](https://github.com/Sang-HCMUT/stm32-multi-ecu-can-network/actions/workflows/ci.yml)
+
 Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **Airbag**) communicating over a **500 kbps CAN 2.0A Bus**, focused on low-level embedded peripheral programming (`bxCAN`, `ADC + DMA`, `EXTI`, `PWM`, `I2C`, `USART`) and real-time fail-safe control.
 
 ## Architecture
@@ -56,3 +58,18 @@ python flash_uart.py --port COM4 --monitor-only
 | :---: | :---: | :---: |
 | ![EPS ECU](assets/hw_eps.jpg) | ![ABS ECU](assets/hw_abs.jpg) | ![Airbag ECU](assets/hw_airbag.jpg) |
 | STM32F103 + Potentiometers + SG90 Servo + SN65HVD230 | STM32F103 + Dual DC Motors + Encoders + SN65HVD230 | STM32F103 + MPU6050 + Buzzer + SN65HVD230 |
+
+## Verification & Host Testing
+
+Host-based C unit and fail-safe tests reside under `tests/` (using STM32 HAL mocks in `tests/mocks/`) and run automatically via GitHub Actions (`.github/workflows/ci.yml`).
+
+| Test Suite | Target Firmware | Verified Scenarios |
+| :--- | :--- | :--- |
+| [test_abs.c](tests/test_abs.c) | `ABS/Core/Src/main.c` | `1200 ms` CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x200[1]` crash stop & recovery, `10 Hz` ABS stutter braking + `0x102` TX |
+| [test_eps.c](tests/test_eps.c) | `EPS/Core/Src/main.c` | Active steering `0x100` TX, Airbag `0x200[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%`, `3 s` idle sleep |
+| [test_airbag.c](tests/test_airbag.c) | `Airbag/Core/Src/main.c` | `1.0g` safe `0x200[0]` heartbeat, I2C error resilience, `> 5.0g` impact triggers buzzer (`5000 ms`) + `0x200[1]` broadcast, CAN sniffer RX (`0x100`, `0x102`) |
+
+Run locally on Linux / WSL / MSYS2 with `gcc`:
+```bash
+bash tests/run_tests.sh
+```

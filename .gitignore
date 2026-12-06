@@ -28,6 +28,9 @@ Thumbs.db
 # Local docs
 docs/
 
+# Host test build artifacts
+tests/build/
+
 # Other temp files
 temp.js
 temp2.txt
