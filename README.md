@@ -50,6 +50,8 @@ python flash_uart.py --port COM4 --monitor-only
 
 ## Hardware Prototype
 
+![Full 3-ECU CAN Bus Testbench](assets/hw_overview.jpg)
+
 | EPS ECU (`0x100`) | ABS ECU (`0x102`) | Airbag ECU (`0x200`) |
 | :---: | :---: | :---: |
 | ![EPS ECU](assets/hw_eps.jpg) | ![ABS ECU](assets/hw_abs.jpg) | ![Airbag ECU](assets/hw_airbag.jpg) |
