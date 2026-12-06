@@ -2,6 +2,7 @@
 #define MOCK_HAL_CTRL_H
 
 #include "stm32f1xx_hal.h"
+#include "mock_periphs.h"
 #include <stdbool.h>
 
 extern uint32_t mock_tick_ms;
