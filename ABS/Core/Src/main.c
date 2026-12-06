@@ -54,6 +54,9 @@ volatile uint8_t flag_emergency = 0;
 volatile uint8_t throttle_percent = 0;
 volatile uint8_t brake_percent = 0;
 volatile uint8_t abs_active = 0;
+volatile uint32_t last_eps_rx_tick = 0;
+volatile uint8_t log_emergency_pending = 0;
+volatile uint8_t log_recovery_pending = 0;
 uint32_t last_log_tick = 0;
 
 CAN_RxHeaderTypeDef rxHeader;
@@ -142,78 +145,92 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   uint32_t last_tick = HAL_GetTick();
+  uint32_t last_ctrl_tick = HAL_GetTick();
+  static float current_duty = 0.0f;
   while (1)
   {
-    if (HAL_GetTick() - last_log_tick >= 500) {
+    uint32_t now = HAL_GetTick();
+
+    if (log_emergency_pending) {
+        log_emergency_pending = 0;
+        printf("[EMERGENCY] Crash detected by ADAS: Motor cut!\r\n");
+    }
+    if (log_recovery_pending) {
+        log_recovery_pending = 0;
+        printf("[RECOVERY] Safe status from ADAS: Resuming.\r\n");
+    }
+
+    if (now - last_log_tick >= 500U) {
         printf("RPM_L: %lu | RPM_R: %lu | Throttle: %u | Brake: %u | ABS: %u | Emergency: %u\r\n", 
                current_rpm_left, current_rpm_right, throttle_percent, brake_percent, abs_active, flag_emergency);
-        last_log_tick = HAL_GetTick();
+        last_log_tick = now;
     }
 
-    if (HAL_GetTick() - last_tick >= 50) {
-        // Chu kỳ lấy mẫu 50ms (1/20 giây)
-        current_rpm_left = pulse_count_left * 60; 
-        current_rpm_right = pulse_count_right * 60;
+    uint32_t dt_ms = now - last_tick;
+    if (dt_ms >= 50U) {
+        __disable_irq();
+        uint32_t pulses_l = pulse_count_left;
+        uint32_t pulses_r = pulse_count_right;
         pulse_count_left = 0;
         pulse_count_right = 0;
-        last_tick = HAL_GetTick();
-        
-        // Phát RPM trung bình (hoặc tuỳ chỉnh) lên CAN cho ADAS/Dashboard hiển thị
-        uint32_t current_rpm_avg = (current_rpm_left + current_rpm_right) / 2;
-        txData[0] = (current_rpm_avg >> 8) & 0xFF; // High byte
-        txData[1] = current_rpm_avg & 0xFF;        // Low byte
+        __enable_irq();
+
+        current_rpm_left = (pulses_l * 3000U) / dt_ms;
+        current_rpm_right = (pulses_r * 3000U) / dt_ms;
+        last_tick = now;
+
+        uint32_t current_rpm_avg = (current_rpm_left + current_rpm_right) / 2U;
+        txData[0] = (uint8_t)((current_rpm_avg >> 8) & 0xFFU);
+        txData[1] = (uint8_t)(current_rpm_avg & 0xFFU);
         txData[2] = abs_active;
-        HAL_CAN_AddTxMessage(&hcan, &txHeader, txData, &txMailbox);
-    }
-
-    if (flag_emergency == 1) {
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0); // Động cơ Trái (A-1A) -> PB0
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0); // Động cơ Trái (A-1B) -> PB1
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0); // Động cơ Phải (B-1A) -> PA6
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0); // Động cơ Phải (B-1B) -> PA7
-        abs_active = 0;
-    } 
-    else if (brake_percent > 30) {
-        // ABS Độc lập: Nếu bánh nào tốc độ thấp (bó cứng) thì nhấp nhả bánh đó
-        // ABS Độc lập: Nếu bánh nào tốc độ thấp (bó cứng) thì nhấp nhả bánh đó
-        uint32_t pwm_brake_left = (30 * 65535) / 100;  // Lực hãm 30%
-        uint32_t pwm_brake_right = (30 * 65535) / 100; 
-        
-        // Cycle 50ms nhấp nhả
-        if (HAL_GetTick() % 100 < 50) {
-            if (current_rpm_left < 100) pwm_brake_left = 0;   // Nhả phanh trái
-            if (current_rpm_right < 100) pwm_brake_right = 0; // Nhả phanh phải
+        if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0U) {
+            HAL_CAN_AddTxMessage(&hcan, &txHeader, txData, &txMailbox);
         }
-
-        // Bánh trái (A) ở TIM3_CH3, CH4
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, pwm_brake_left); 
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-        // Bánh phải (B) ở TIM3_CH1, CH2
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pwm_brake_right); 
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
-        abs_active = 1;
-    } 
-    else {
-        uint32_t target_duty = (throttle_percent * 65535) / 100;
-        if (brake_percent > 0) target_duty = 0; // Normal braking
-        
-        // Thuật toán Soft-Start (Lọc thông thấp) để chống giật cục / sụt áp khi thay đổi ga đột ngột
-        static float current_duty = 0;
-        current_duty += ((float)target_duty - current_duty) * 0.02f; // Tăng dần 2% mỗi vòng lặp
-        
-        uint32_t duty = (uint32_t)current_duty;
-        if (duty > 65535) duty = 65535;
-        
-        // Bánh trái (A)
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, duty); 
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-        // Bánh phải (B)
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, duty); 
-        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
-        abs_active = 0;
     }
-    
-    HAL_Delay(10); // 10ms cycle loop to ensure Soft-Start algorithm works correctly
+
+    if (now - last_ctrl_tick >= 10U) {
+        last_ctrl_tick = now;
+        uint8_t can_timeout = (last_eps_rx_tick == 0U || (now - last_eps_rx_tick > 1200U)) ? 1U : 0U;
+
+        if (flag_emergency == 1U || can_timeout) {
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+            current_duty = 0.0f;
+            abs_active = 0;
+        } else if (brake_percent > 30U) {
+            uint32_t pwm_brake_left = (30U * 65535U) / 100U;
+            uint32_t pwm_brake_right = (30U * 65535U) / 100U;
+
+            if ((now % 100U) < 50U) {
+                if (current_rpm_left < 100U) pwm_brake_left = 0;
+                if (current_rpm_right < 100U) pwm_brake_right = 0;
+            }
+
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, pwm_brake_left);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pwm_brake_right);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+            current_duty = 0.0f;
+            abs_active = 1;
+        } else {
+            uint32_t target_duty = (throttle_percent * 65535U) / 100U;
+            if (brake_percent > 0U) {
+                target_duty = 0;
+            }
+
+            current_duty += ((float)target_duty - current_duty) * 0.02f;
+            uint32_t duty = (uint32_t)current_duty;
+            if (duty > 65535U) duty = 65535U;
+
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, duty);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, duty);
+            __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, 0);
+            abs_active = 0;
+        }
+    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -304,22 +321,21 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
 
     if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) == HAL_OK) {
         if (rxHeader.StdId == 0x200) {
-            if (rxData[0] == 1) { // Lệnh khẩn cấp từ ADAS
+            if (rxData[0] == 1) {
                 if (flag_emergency == 0) {
                     flag_emergency = 1;
-                    printf("[EMERGENCY] Nhan lenh tu ADAS: Khoa cung banh xe do va cham!\r\n");
+                    log_emergency_pending = 1;
                 }
-            } 
-            else if (rxData[0] == 0) { // Lệnh phục hồi từ ADAS
+            } else if (rxData[0] == 0) {
                 if (flag_emergency == 1) {
                     flag_emergency = 0;
-                    printf("[RECOVERY] Nhan lenh tu ADAS: Mo khoa banh xe, hoat dong binh thuong!\r\n");
+                    log_recovery_pending = 1;
                 }
             }
-        }
-        else if (rxHeader.StdId == 0x100) {
+        } else if (rxHeader.StdId == 0x100) {
             throttle_percent = rxData[0];
             brake_percent = rxData[1];
+            last_eps_rx_tick = HAL_GetTick();
         }
     }
 }

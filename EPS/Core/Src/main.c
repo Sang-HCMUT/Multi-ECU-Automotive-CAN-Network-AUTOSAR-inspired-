@@ -302,7 +302,9 @@ int main(void)
       TxData[1] = brake_percent;
       TxData[2] = steering_can;
 
-      if (!is_idle_mode) {
+      static uint32_t last_log_time = 0;
+      if (!is_idle_mode && (HAL_GetTick() - last_log_time >= 500U)) {
+          last_log_time = HAL_GetTick();
           printf("ADC: Volang=%u, Ga=%u, Phanh=%u | TX_CAN: Ga=%u%%, Phanh=%u%%, Volang_CAN=%u\r\n", 
                  adc_values[0], throttle_adc, brake_adc, throttle_percent, brake_percent, steering_can);
       }

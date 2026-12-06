@@ -205,62 +205,62 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+  uint32_t last_sample_tick = HAL_GetTick();
   while (1)
   {
+    uint32_t now = HAL_GetTick();
+    if (now - last_sample_tick < 15U) {
+      continue;
+    }
+    last_sample_tick = now;
+
     MPU6050_Read_Accel();
-    
-    // Calculate total acceleration vector
-    float accel_vector = sqrt(Ax*Ax + Ay*Ay + Az*Az);
-    
+
+    /* Compare squared magnitude against 5.0g^2 (25.0f) to avoid software double sqrt() on Cortex-M3 */
+    float accel_sq = Ax * Ax + Ay * Ay + Az * Az;
+
     static uint32_t last_log_time = 0;
-    if (HAL_GetTick() - last_log_time >= 100)
+    if (now - last_log_time >= 200U)
     {
-      last_log_time = HAL_GetTick();
-      
-      // Đọc trực tiếp thanh ghi lỗi của CAN để chẩn đoán phần cứng
-      uint8_t can_tec = (hcan.Instance->ESR >> 16) & 0xFF;
-      uint8_t can_rec = (hcan.Instance->ESR >> 24) & 0xFF;
+      last_log_time = now;
+      uint8_t can_tec = (hcan.Instance->ESR >> 16) & 0xFFU;
+      uint8_t can_rec = (hcan.Instance->ESR >> 24) & 0xFFU;
       uint8_t can_state = HAL_CAN_GetState(&hcan);
 
-      // IN RA JSON CHO DASHBOARD (Thêm TEC và REC để debug)
-      printf("{\"Ax\":%.2f,\"Ay\":%.2f,\"Az\":%.2f,\"Ga\":%u,\"Phanh\":%u,\"RPM\":%lu,\"Crash\":%u,\"Steer\":%u,\"ABS\":%u,\"TEC\":%u,\"REC\":%u,\"ST\":%u}\r\n", 
-             Ax, Ay, Az, ext_throttle, ext_brake, ext_rpm, is_crashed, ext_steering, ext_abs_active, can_tec, can_rec, can_state);
+      printf("[ADAS] A=(%.2f,%.2f,%.2f)g | Ga=%u%% Phanh=%u%% RPM=%lu Crash=%u | TEC=%u REC=%u ST=%u\r\n",
+             Ax, Ay, Az, ext_throttle, ext_brake, ext_rpm, is_crashed, can_tec, can_rec, can_state);
     }
-    
+
     static uint32_t crash_time = 0;
     static uint8_t is_logged = 0;
 
-    // Threshold > 5.0g for strong collision / rollover (Tăng ngưỡng lên 5.0 để chống nhiễu MPU6050)
-    if (accel_vector > 5.0f && is_crashed == 0)
+    if (accel_sq > 25.0f && is_crashed == 0)
     {
       is_crashed = 1;
-      crash_time = HAL_GetTick();
-      is_logged = 0; // Reset log cờ
+      crash_time = now;
+      is_logged = 0;
     }
-    
+
     if (is_crashed == 1)
     {
-      // Sau khi tai nạn, hệ thống bị khoá chết vĩnh viễn (chỉ có thể phục hồi bằng nút Reset cứng trên mạch)
-      // Còi kêu trong 5 giây đầu tiên, sau đó tắt cho đỡ ồn
-      if (HAL_GetTick() - crash_time > 5000)
+      if (now - crash_time > 5000U)
       {
-        TIM2->CCR1 = 65535; // Tắt còi
+        TIM2->CCR1 = 65535;
       }
       else
       {
-        TIM2->CCR1 = 0; // Bật còi
+        TIM2->CCR1 = 0;
         if (is_logged == 0) {
-          printf("[BUZZER] TAI NAN! He thong da bi khoa cung!\r\n");
+          printf("[BUZZER] CRASH DETECTED! Locking system.\r\n");
           is_logged = 1;
         }
       }
-      
-      // LUÔN LUÔN phát liên tục bản tin KHẨN CẤP (1) mỗi 100ms để đảm bảo các ECU khác bị khoá
+
       TxData[0] = 1;
       static uint32_t last_emergency_tx = 0;
-      if (HAL_GetTick() - last_emergency_tx >= 100)
+      if (now - last_emergency_tx >= 100U)
       {
-        last_emergency_tx = HAL_GetTick();
+        last_emergency_tx = now;
         if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0)
         {
           HAL_CAN_AddTxMessage(&hcan, &TxHeader, TxData, &TxMailbox);
@@ -269,22 +269,17 @@ int main(void)
     }
     else
     {
-      // TRẠNG THÁI AN TOÀN (BÌNH THƯỜNG)
-      // Luôn luôn phát bản tin An Toàn (0) mỗi 500ms để đảm bảo các ECU luôn được mở khóa.
-      // Việc phát liên tục này KHÔNG làm reset EPS racing cycle vì EPS chỉ xử lý khi eps_emergency_stop == 1.
       TxData[0] = 0;
       static uint32_t last_safe_tx = 0;
-      if (HAL_GetTick() - last_safe_tx >= 500)
+      if (now - last_safe_tx >= 500U)
       {
-        last_safe_tx = HAL_GetTick();
+        last_safe_tx = now;
         if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0)
         {
           HAL_CAN_AddTxMessage(&hcan, &TxHeader, TxData, &TxMailbox);
         }
       }
     }
-    
-    HAL_Delay(15); // 15ms cycle loop
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
