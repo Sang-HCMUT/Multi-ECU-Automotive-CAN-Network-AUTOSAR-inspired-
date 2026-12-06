@@ -47,3 +47,10 @@ python flash_uart.py --node ABS --port COM4
 ```powershell
 python flash_uart.py --port COM4 --monitor-only
 ```
+
+## Hardware Prototype
+
+| EPS ECU (`0x100`) | ABS ECU (`0x102`) | Airbag ECU (`0x200`) |
+| :---: | :---: | :---: |
+| ![EPS ECU](assets/hw_eps.jpg) | ![ABS ECU](assets/hw_abs.jpg) | ![Airbag ECU](assets/hw_airbag.jpg) |
+| STM32F103 + Potentiometers + SG90 Servo + SN65HVD230 | STM32F103 + Dual DC Motors + Encoders + SN65HVD230 | STM32F103 + MPU6050 + Buzzer + SN65HVD230 |
