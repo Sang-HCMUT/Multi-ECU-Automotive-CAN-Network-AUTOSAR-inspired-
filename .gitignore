@@ -31,6 +31,9 @@ docs/
 # Host test build artifacts
 tests/build/
 
+# Captured runtime logs
+logs/
+
 # Other temp files
 temp.js
 temp2.txt

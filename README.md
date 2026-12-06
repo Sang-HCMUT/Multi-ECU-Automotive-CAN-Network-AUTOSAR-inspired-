@@ -56,9 +56,10 @@ python flash_uart.py --node Airbag --port COM4
 python flash_uart.py --node EPS --port COM4
 python flash_uart.py --node ABS --port COM4
 ```
-3. Set `BOOT0 = 0` and press **RESET** to run, or monitor real-time `USART1` telemetry (`115200` bps):
+3. Set `BOOT0 = 0` and press **RESET** to run, or log/export CAN bus telemetry (`115200` bps) to CSV using Python:
 ```powershell
 python flash_uart.py --port COM4 --monitor-only
+python tools/can_logger.py --port COM4
 ```
 
 ## Hardware Prototype
