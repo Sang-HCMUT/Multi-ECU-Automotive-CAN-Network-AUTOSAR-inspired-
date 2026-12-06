@@ -39,7 +39,7 @@ static void inject_eps(uint8_t throttle, uint8_t brake)
 static void inject_airbag(uint8_t crash)
 {
     uint8_t d[1] = { crash };
-    Mock_InjectCanRx(0x200U, d, 1U);
+    Mock_InjectCanRx(0x010U, d, 1U);
     HAL_CAN_RxFifo0MsgPendingCallback(&hcan);
 }
 

@@ -14,17 +14,17 @@ extern CAN_TxHeaderTypeDef TxHeader;
 static void test_airbag_crash_and_sniffer(void)
 {
     Mock_Reset();
-    TxHeader.StdId = 0x200U;
+    TxHeader.StdId = 0x010U;
     TxHeader.DLC = 1U;
     TIM2->CCR1 = 65535U;
 
-    /* 1. Normal 1.0g at 500 ms -> safe heartbeat 0x200[0], buzzer off */
+    /* 1. Normal 1.0g at 500 ms -> safe heartbeat 0x010[0], buzzer off */
     Mock_SetAccelG(0.0f, 0.0f, 1.0f);
     mock_tick_ms = 500U;
     Airbag_Step();
     assert(is_crashed == 0U);
     assert(TIM2->CCR1 == 65535U);
-    assert(mock_can_tx_id == 0x200U);
+    assert(mock_can_tx_id == 0x010U);
     assert(mock_can_tx_data[0] == 0U);
 
     /* 2. I2C error should preserve old Ax/Ay/Az without false crash */
@@ -34,13 +34,13 @@ static void test_airbag_crash_and_sniffer(void)
     assert(is_crashed == 0U);
     mock_i2c_ok = true;
 
-    /* 3. Impact > 5.0g (3.5g, 3.5g, 2.0g => ~5.34g, within +/-4g per-axis range) -> buzzer ON (0) and 0x200[1] */
+    /* 3. Impact > 5.0g (3.5g, 3.5g, 2.0g => ~5.34g, within +/-4g per-axis range) -> buzzer ON (0) and 0x010[1] */
     Mock_SetAccelG(3.5f, 3.5f, 2.0f);
     mock_tick_ms = 600U;
     Airbag_Step();
     assert(is_crashed == 1U);
     assert(TIM2->CCR1 == 0U);
-    assert(mock_can_tx_id == 0x200U);
+    assert(mock_can_tx_id == 0x010U);
     assert(mock_can_tx_data[0] == 1U);
 
     /* 4. After 5000 ms -> buzzer turns off (65535) while crash stays locked */

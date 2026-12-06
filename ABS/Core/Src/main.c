@@ -326,7 +326,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
     __HAL_CAN_CLEAR_FLAG(hcan, CAN_FLAG_FOV0);
 
     if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) == HAL_OK) {
-        if (rxHeader.StdId == 0x200) {
+        if (rxHeader.StdId == 0x010) {
             if (rxData[0] == 1) {
                 if (flag_emergency == 0) {
                     flag_emergency = 1;

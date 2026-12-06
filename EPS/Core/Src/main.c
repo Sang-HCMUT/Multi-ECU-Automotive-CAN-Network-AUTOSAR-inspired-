@@ -338,8 +338,8 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
     return;
   }
 
-  // Nhận bản tin khẩn cấp từ Node ADAS (ID 0x200)
-  if (RxHeader.StdId == 0x200)
+  // Nhận bản tin khẩn cấp từ Node Airbag (ID 0x010)
+  if (RxHeader.StdId == 0x010)
   {
     if (RxData[0] == 1) // Va chạm xảy ra
     {

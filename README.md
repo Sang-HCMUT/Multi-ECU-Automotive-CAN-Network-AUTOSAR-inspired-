@@ -10,23 +10,23 @@ Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **Airbag**) 
 graph LR
     EPS["EPS ECU (0x100)<br/>ADC DMA + Servo PWM"] -->|"0x100: Throttle, Brake, Steer"| CAN(("CAN Bus 500 kbps"))
     ABS["ABS ECU (0x102)<br/>EXTI Encoders + 4x PWM"] -->|"0x102: RPM, ABS Flag"| CAN
-    ADAS["Airbag ECU (0x200)<br/>I2C MPU6050 + Buzzer"] -->|"0x200: Crash Flag"| CAN
-    CAN -->|"0x200"| EPS
-    CAN -->|"0x100, 0x200"| ABS
+    ADAS["Airbag ECU (0x010)<br/>I2C MPU6050 + Buzzer"] -->|"0x010: Crash Flag"| CAN
+    CAN -->|"0x010"| EPS
+    CAN -->|"0x100, 0x010"| ABS
     CAN -->|"0x100, 0x102"| ADAS
 ```
 
 - **EPS (`EPS/`)**: Reads steering & brake potentiometers via `ADC1 + DMA`, smooths servo steering (`TIM3_CH1`) using EMA filtering, hysteresis deadband, and slew-rate limiting, enters idle sleep after 3 s of inactivity, and transmits `0x100` (50 ms active / 500 ms idle).
 - **ABS (`ABS/`)**: Counts wheel encoder pulses via `EXTI` (`PA4`, `PA5`), drives 4-channel H-bridge PWM (`TIM3`) with soft-start ramping, performs 10 Hz ABS stutter braking (`brake > 30%`, `RPM < 100`), and transmits `0x102` (50 ms).
-- **Airbag (`Airbag/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g`), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x200[1]` every 100 ms, and outputs telemetry over `USART1` (115200 bps).
+- **Airbag (`Airbag/`)**: Reads 3-axis acceleration from `MPU6050` over `I2C2` (10 ms timeout), detects impacts (`|A| > 5.0g`), triggers a 5 s `TIM2_CH1` buzzer alert, broadcasts emergency stop `0x010[1]` every 100 ms, and outputs telemetry over `USART1` (115200 bps).
 
 ## CAN Bus Matrix (500 kbps, Standard ID)
 
 | CAN ID | Producer | Period | Payload |
 | :--- | :--- | :--- | :--- |
+| `0x010` | Airbag | Boot / 100 ms (crash) | `[0]`: `0` = safe, `1` = crash emergency stop (highest arbitration priority) |
 | `0x100` | EPS | 50 ms / 500 ms | `[0]`: throttle %, `[1]`: brake %, `[2]`: steering (0–255) |
 | `0x102` | ABS | 50 ms | `[0–1]`: average RPM (big-endian), `[2]`: `abs_active` |
-| `0x200` | Airbag | Boot / 100 ms (crash) | `[0]`: `0` = safe, `1` = crash emergency stop |
 
 ## Build & Flash (Python + USB-UART TTL)
 
@@ -54,7 +54,7 @@ python flash_uart.py --port COM4 --monitor-only
 
 ![Full 3-ECU CAN Bus Testbench](assets/hw_overview.jpg)
 
-| EPS ECU (`0x100`) | ABS ECU (`0x102`) | Airbag ECU (`0x200`) |
+| EPS ECU (`0x100`) | ABS ECU (`0x102`) | Airbag ECU (`0x010`) |
 | :---: | :---: | :---: |
 | ![EPS ECU](assets/hw_eps.jpg) | ![ABS ECU](assets/hw_abs.jpg) | ![Airbag ECU](assets/hw_airbag.jpg) |
 | STM32F103 + Potentiometers + SG90 Servo + SN65HVD230 | STM32F103 + Dual DC Motors + Encoders + SN65HVD230 | STM32F103 + MPU6050 + Buzzer + SN65HVD230 |
@@ -65,9 +65,9 @@ Host-based C unit and fail-safe tests reside under `tests/` (using STM32 HAL moc
 
 | Test Suite | Target Firmware | Verified Scenarios |
 | :--- | :--- | :--- |
-| [test_abs.c](tests/test_abs.c) | `ABS/Core/Src/main.c` | `1200 ms` CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x200[1]` crash stop & recovery, `10 Hz` ABS stutter braking + `0x102` TX |
-| [test_eps.c](tests/test_eps.c) | `EPS/Core/Src/main.c` | Active steering `0x100` TX, Airbag `0x200[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%`, `3 s` idle sleep |
-| [test_airbag.c](tests/test_airbag.c) | `Airbag/Core/Src/main.c` | `1.0g` safe `0x200[0]` heartbeat, I2C error resilience, `> 5.0g` impact triggers buzzer (`5000 ms`) + `0x200[1]` broadcast, CAN sniffer RX (`0x100`, `0x102`) |
+| [test_abs.c](tests/test_abs.c) | `ABS/Core/Src/main.c` | `1200 ms` CAN `0x100` timeout cuts all 4 motor PWM channels, Airbag `0x010[1]` crash stop & recovery, `10 Hz` ABS stutter braking + `0x102` TX |
+| [test_eps.c](tests/test_eps.c) | `EPS/Core/Src/main.c` | Active steering `0x100` TX, Airbag `0x010[1]` crash disables Servo PWM and forces `throttle = 0`, `brake = 100%`, `3 s` idle sleep |
+| [test_airbag.c](tests/test_airbag.c) | `Airbag/Core/Src/main.c` | `1.0g` safe `0x010[0]` heartbeat, I2C error resilience, `> 5.0g` impact triggers buzzer (`5000 ms`) + `0x010[1]` broadcast, CAN sniffer RX (`0x100`, `0x102`) |
 
 Run locally on Linux / WSL / MSYS2 with `gcc`:
 ```bash
